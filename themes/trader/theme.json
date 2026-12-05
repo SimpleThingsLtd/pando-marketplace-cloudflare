@@ -1,0 +1,7 @@
+{
+  "name": "Trader",
+  "contract": 1,
+  "template": "cloudflare",
+  "defaultView": "rows",
+  "stylesheets": ["site.css", "market.css"]
+}

@@ -1,0 +1,67 @@
+name: Marketplace update
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+concurrency: marketplace-template-update
+jobs:
+  update:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    env:
+      BASE: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Prepare the update on a branch
+        env:
+          MARKETPLACE_TEMPLATE_REPOSITORY: ${{ vars.MARKETPLACE_TEMPLATE_REPOSITORY }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          node update.mjs --keep-going --workflow-output "$RUNNER_TEMP/marketplace-update"
+      - name: Open a pull request or a manual-update issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          # Keep Git and GitHub CLI diagnostics behind the same log filter as the updater.
+          bash -euo pipefail <<'MARKETPLACE_UPDATE' 2>&1 | node --input-type=module -e '
+            import { createInterface } from "node:readline";
+            import { log } from "./check-release.mjs";
+            for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) log(line);
+          '
+          output="$RUNNER_TEMP/marketplace-update"
+          action=$(jq -er .action "$output/result.json")
+          if [[ "$action" == none ]]; then exit 0; fi
+          title=$(jq -er .title "$output/result.json")
+          if [[ "$action" == issue ]]; then
+            issues=$(gh issue list --state open --search "$title in:title" --json title)
+            if ! jq -e --arg title "$title" 'any(.[]; .title == $title)' <<< "$issues" >/dev/null; then
+              gh issue create --title "$title" --body-file "$output/body.md"
+            fi
+            exit 0
+          fi
+          [[ "$action" == pr ]]
+          branch=$(jq -er .branch "$output/result.json")
+          commit=$(jq -er .commit "$output/result.json")
+          [[ "$(git rev-parse "refs/heads/$branch")" == "$commit" ]]
+          gh auth setup-git
+          if [[ -n "$(gh pr list --base "$BASE" --head "$branch" --state open --json number --jq '.[].number')" ]]; then exit 0; fi
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            git fetch --no-tags origin "refs/heads/$branch"
+            if [[ "$(git show -s --format=%P FETCH_HEAD)" != "$(git rev-parse HEAD)" ]] || ! git diff --quiet FETCH_HEAD "$commit"; then
+              echo "The existing update branch differs. Review it by hand."
+              exit 1
+            fi
+          else
+            git push origin "$commit:refs/heads/$branch"
+          fi
+          gh pr create --base "$BASE" --head "$branch" --title "$title" --body-file "$output/body.md"
+          MARKETPLACE_UPDATE

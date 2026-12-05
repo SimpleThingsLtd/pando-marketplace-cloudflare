@@ -1,0 +1,567 @@
+/* One collection: loaded only on a site with exactly one Ethereum collection,
+   after the stylesheets in theme.json and before custom.css. It styles the
+   landing page, the header and nav of a one-collection site, and that site's
+   own versions of the collection pages. Every selector starts with
+   :where([data-one-collection]), which only such a site's <body> carries and
+   which adds nothing to a selector's weight, so these rules cannot reach any
+   other site even if copied elsewhere. See docs/marketplace-design.md. */
+:where([data-one-collection]) .landing{display:grid;gap:48px;padding-top:32px}
+:where([data-one-collection]) .landing-hero{display:grid;gap:20px 48px;grid-template-columns:minmax(0,1fr)}
+:where([data-one-collection]) .landing-id{display:flex;align-items:center;gap:16px;min-width:0}
+:where([data-one-collection]) .landing-id>div{min-width:0}
+:where([data-one-collection]) .landing-logo{
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:72px;
+  height:72px;
+  border-radius:var(--r3);
+  background:var(--wash);
+  object-fit:cover;
+}
+:where([data-one-collection]) .landing-logo-plain{font-size:32px;font-weight:700;color:var(--soft)}
+:where([data-one-collection]) .landing h1{
+  font-size:clamp(30px,4.6vw,48px);
+  line-height:1.05;
+  letter-spacing:-.03em;
+  font-weight:750;
+  overflow-wrap:anywhere;
+}
+:where([data-one-collection]) .landing-lead{
+  max-width:56ch;
+  color:var(--soft);
+  font-size:17px;
+  line-height:1.5;
+  overflow-wrap:anywhere;
+}
+:where([data-one-collection]) .landing-price{
+  color:var(--ink);
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+:where([data-one-collection]) .landing-figures{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,auto));
+  justify-content:start;
+  margin:0;
+  padding:14px 0;
+  border-block:1px solid var(--line);
+}
+:where([data-one-collection]) .landing-figure{
+  min-width:0;
+  padding-right:28px;
+  margin-right:28px;
+  border-right:1px solid var(--line);
+}
+:where([data-one-collection]) .landing-figure:last-child{padding-right:0;margin-right:0;border-right:0}
+:where([data-one-collection]) .landing-figure dt{color:var(--soft);font-size:13px}
+:where([data-one-collection]) .landing-figure dd{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:4px 8px;
+  margin-top:2px;
+  font-size:20px;
+  font-weight:650;
+  font-variant-numeric:tabular-nums;
+}
+:where([data-one-collection]) .landing-figure dd .src{font-size:13px;font-weight:500}
+:where([data-one-collection]) .landing-actions{display:flex;flex-wrap:wrap;gap:12px}
+:where([data-one-collection]) .landing-actions .btn,:where([data-one-collection]) .landing-close .btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  text-decoration:none;
+}
+:where([data-one-collection]) .landing-art{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:10px;
+  margin:0;
+  padding:0;
+  list-style:none;
+}
+:where([data-one-collection]) .landing-art a{
+  display:block;
+  aspect-ratio:1;
+  overflow:hidden;
+  border-radius:var(--r3);
+  background:var(--wash);
+}
+:where([data-one-collection]) .landing-art img{display:block;width:100%;height:100%;object-fit:cover}
+:where([data-one-collection]) .landing-points{display:grid;gap:40px}
+/* Buying leads: the two things that sell the site get the room, the wallet note sits beside them. */
+:where([data-one-collection]) .landing-buy{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+:where([data-one-collection]) .landing-point{
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  min-width:0;
+  padding:0;
+  border:0;
+  border-radius:0;
+  background:none;
+}
+:where([data-one-collection]) .landing-buy>.landing-point:not(aside){
+  padding:28px;
+  border:1px solid var(--line);
+  border-radius:var(--r3);
+  background:var(--paper);
+}
+:where([data-one-collection]) .landing-buy>.landing-point:not(aside) h2{
+  font-size:24px;
+  line-height:1.2;
+  letter-spacing:-.02em;
+  font-weight:750;
+}
+:where([data-one-collection]) .landing-buy>.landing-point:not(aside)>p:not(.landing-feature){font-size:16px}
+:where([data-one-collection]) .landing-buy>[data-landing="venues"]:not(aside){border-color:transparent;background:var(--accent-wash)}
+:where([data-one-collection]) .landing-buy>[data-landing="venues"]:not(aside) h2{font-size:28px;letter-spacing:-.025em}
+:where([data-one-collection]) .landing-buy>aside.landing-point{padding:4px 0 4px 20px;border-left:3px solid var(--accent)}
+:where([data-one-collection]) .landing-buy>aside.landing-point h2{font-size:16px;font-weight:700}
+:where([data-one-collection]) .landing-point h2,:where([data-one-collection]) .landing-point h3{
+  font-size:18px;
+  line-height:1.25;
+  letter-spacing:-.015em;
+  font-weight:700;
+}
+:where([data-one-collection]) .landing-point p{color:var(--soft);line-height:1.55}
+:where([data-one-collection]) .landing-point .landing-feature{
+  margin-top:auto;
+  padding-top:4px;
+  color:var(--ink);
+  font-size:13px;
+  font-weight:600;
+}
+:where([data-one-collection]) .landing-feature a{color:var(--accent);font-weight:600;text-underline-offset:3px}
+:where([data-one-collection]) .landing-point code{font:13px var(--mono);white-space:nowrap}
+:where([data-one-collection]) .landing-subpoints{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));
+  gap:16px;
+  margin-top:8px;
+  padding-top:18px;
+  border-top:1px solid var(--line);
+}
+:where([data-one-collection]) .landing-subpoints .landing-point h3{font-size:15px}
+:where([data-one-collection]) .landing-subpoints .landing-point p{font-size:14px}
+/* Then finding, selling and listing: smaller, under a hairline. */
+:where([data-one-collection]) .landing-more{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));
+  gap:28px 32px;
+}
+:where([data-one-collection]) .landing-more>.landing-point{padding-top:18px;border-top:1px solid var(--line)}
+:where([data-one-collection]) .landing-close{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  padding:28px 0 0;
+  border-top:1px solid var(--line);
+}
+:where([data-one-collection]) .landing-close h2{font-size:24px;letter-spacing:-.02em;font-weight:700}
+@media (min-width:1024px){
+  :where([data-one-collection]) .landing-hero{grid-template-columns:minmax(0,6fr) minmax(0,5fr);align-items:start}
+  :where([data-one-collection]) .landing-id,:where([data-one-collection]) .landing-actions,:where([data-one-collection]) .landing-figures{grid-column:1}
+  :where([data-one-collection]) .landing-art{grid-column:2;grid-row:1 / span 3}
+  /* Two columns: the sweep, the longest section, takes the wide one across two
+     rows; the venues and the wallet note stack in the other, so no column ends
+     in a hole. With no sweep, the others sit side by side; alone, one fills the row. */
+  :where([data-one-collection]) .landing-buy{
+    grid-template-columns:minmax(0,5fr) minmax(0,7fr);
+    grid-auto-flow:row dense;
+    align-items:start;
+  }
+  :where([data-one-collection]) .landing-buy>[data-landing="sweep"],:where([data-one-collection]) .landing-buy>.landing-subpoints{
+    grid-column:2;
+    grid-row:span 2;
+    align-self:stretch;
+  }
+  :where([data-one-collection]) .landing-buy:not(:has(>[data-landing="sweep"],>.landing-subpoints)){grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+  :where([data-one-collection]) .landing-buy:has(>:only-child){grid-template-columns:minmax(0,1fr)}
+  :where([data-one-collection]) .landing-buy-empty{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:760px){
+  :where([data-one-collection]) .landing{gap:36px;padding-top:16px}
+  :where([data-one-collection]) .landing-hero{gap:16px}
+  :where([data-one-collection]) .landing-id{gap:12px}
+  :where([data-one-collection]) .landing-logo{width:48px;height:48px;border-radius:var(--r2)}
+  :where([data-one-collection]) .landing-logo-plain{font-size:22px}
+  :where([data-one-collection]) .landing h1{font-size:clamp(28px,8vw,36px)}
+  :where([data-one-collection]) .landing-lead{font-size:16px}
+  :where([data-one-collection]) .landing-id{flex-wrap:wrap}
+  :where([data-one-collection]) .landing-id>div{display:contents}
+  :where([data-one-collection]) .landing-lead{flex-basis:100%}
+  :where([data-one-collection]) .landing-figure{padding-right:16px;margin-right:16px}
+  :where([data-one-collection]) .landing-figure dd{font-size:17px}
+  :where([data-one-collection]) .landing-actions .btn{flex:1 1 120px;min-height:48px}
+  :where([data-one-collection]) .landing-buy>.landing-point:not(aside){padding:20px}
+  :where([data-one-collection]) .landing-buy>.landing-point:not(aside) h2{font-size:21px}
+}
+/* The header of a one-collection site. The site's name is its way home, so it
+   is never hidden, clipped or clamped: when the name and the controls do not
+   fit on one line, the controls move to a second line under it, and a name
+   longer than the line wraps, between letters if it has no spaces. The
+   [data-one-collection] selectors outweigh each design's own header rules. */
+[data-one-collection] .top .wrap{
+  flex-wrap:wrap;
+  height:auto;
+  min-height:56px;
+  row-gap:6px;
+  padding-top:6px;
+  padding-bottom:6px;
+}
+[data-one-collection] .top .brand{flex:0 1 auto;min-width:0;max-width:100%;visibility:visible}
+[data-one-collection] .top .brand>span:last-child{
+  display:block;
+  min-width:0;
+  max-width:none;
+  overflow:visible;
+  -webkit-line-clamp:none;
+  line-clamp:none;
+  overflow-wrap:anywhere;
+  line-height:1.2;
+}
+/* The controls keep together at the end of the line, and the name goes above
+   them when the line is too short for both. The line is filled from the right
+   (search, wallet and theme switch first), so a wrap can only fall between the
+   controls and the name; wrap-reverse puts the name's line on top. What is seen
+   is still in the page's own order: name, links, search, wallet, theme. */
+[data-one-collection] .top .wrap{flex-direction:row-reverse;flex-wrap:wrap-reverse;justify-content:flex-end}
+[data-one-collection] .top .wrap>*{order:1}
+[data-one-collection] .top .wallet{order:2;flex:none;margin-left:0}
+[data-one-collection] .top .search-launch{order:3;margin-left:auto}
+[data-one-collection] .top .main{order:4}
+[data-one-collection] .top .brand{order:5}
+@media(max-width:600px){
+  [data-one-collection] .top .wrap{column-gap:8px}
+  [data-one-collection] .top .brand>span:last-child{font-size:15px;line-height:1.15}
+  :where([data-one-collection]) .main-single a{white-space:nowrap}
+}
+@media(max-width:480px){
+  :where([data-one-collection]) .top .main-single{display:none}
+}
+/* Long names elsewhere: the collection's name, the operator's name in the footer,
+   and a price written to many decimals wrap inside their box instead of
+   pushing the page sideways or over the next figure. */
+[data-one-collection] .desk-band h1,[data-one-collection] .col-head h1{min-width:0;overflow-wrap:anywhere}
+[data-one-collection] .col-head>div{min-width:0}
+[data-one-collection] footer .wrap>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+[data-one-collection] .landing-figure dd .px,[data-one-collection] .desk-stats dd .px{white-space:normal;overflow-wrap:anywhere}
+[data-one-collection] .landing-figure,[data-one-collection] .desk-stats .stat{min-width:0}
+/* Trader's rows on a one-collection site: a price, a venue or a token's name is
+   never cut off. Each wraps inside its cell, between words first and then
+   between digits for a price written to many decimals. Pando's own pages keep
+   Trader's shared rows as they are. */
+[data-one-collection]:is(:root[data-view="rows"] *) .catalogue-inventory .token-tile .cat-market,
+[data-one-collection]:is(:root[data-view="rows"] *) .catalogue-inventory .token-tile .cat-name{
+  white-space:normal;
+  overflow:visible;
+  text-overflow:clip;
+  overflow-wrap:anywhere;
+}
+[data-one-collection]:is(:root[data-view="rows"] *) .catalogue-inventory .token-tile .cat-market{line-height:1.3}
+[data-one-collection]:is(:root[data-view="rows"] *) .list-wrap .price{white-space:normal;overflow-wrap:anywhere}
+@container catalogue (max-width:439px){
+  [data-one-collection]:is(:root[data-view="rows"] *) .catalogue-inventory .token-tile>.card{grid-template-columns:36px max-content minmax(0,1fr)}
+}
+/* For sale's rows on a phone: the token and its venue keep their width, the price takes the rest and wraps in it. */
+@container list (max-width:429px){
+  [data-one-collection]:is(:root[data-view="rows"] *) .list-head,
+  [data-one-collection]:is(:root[data-view="rows"] *) .list-wrap .card{grid-template-columns:36px max-content minmax(0,1fr)}
+}
+/* A missing image in a row's small thumbnail: a quiet pattern rather than a
+   token number too large for the box (the number is in the next cell). */
+[data-one-collection]:is(:root[data-view="rows"] *) .token-tile .art-plain span{font-size:0}
+/* A token's name on a card wraps inside the card. */
+[data-one-collection] .token-tile .cat-name{min-width:0;overflow-wrap:anywhere}
+/* An image that failed to load. The engine hides a landing image that fails;
+   its tile then shows a quiet hatch instead of an empty box, and a collection
+   logo that fails leaves no box at all, so the name moves to the edge. A row's
+   small thumbnail gets the same hatch. */
+:where([data-one-collection]) .landing-art a:has(>img[style*="hidden"]),
+[data-one-collection]:is(:root[data-view="rows"] *) .token-tile .art.gone{
+  background-image:repeating-linear-gradient(135deg,transparent 0 7px,var(--line) 7px 8px);
+  box-shadow:inset 0 0 0 1px var(--line);
+}
+:where([data-one-collection]) .landing-id>img.landing-logo[style*="hidden"]{display:none}
+[data-one-collection] footer [data-fee-recipient] code{overflow-wrap:anywhere}
+[data-one-collection] .logo-lg.logo-plain{display:grid;font-size:26px}
+@media(max-width:600px){
+  [data-one-collection] .sheet-price{flex-wrap:wrap}
+  [data-one-collection] .sheet-price b{min-width:0;overflow-wrap:anywhere}
+  [data-one-collection] .bar-cart .total{white-space:normal;overflow:visible;overflow-wrap:anywhere;text-align:left}
+}
+
+/* The open item panel's terms: a long exact amount wraps inside the panel rather than push the
+   whole column, the venue's row included, past its right edge on a phone. */
+[data-one-collection] .sheet dl{grid-template-columns:minmax(0,1fr) minmax(0,auto)}
+[data-one-collection] .sheet dd{min-width:0;overflow-wrap:anywhere}
+
+/* ---- A one-collection site on a phone: the list on the first screen ----
+   Up to 600 pixels wide the collection pages put the first rows of the list
+   on the first screen. The header stays on one line, the collection's name,
+   its two prices and its two actions take one compact band, the views and
+   the list's controls take two rows (three below 375 pixels), and the search
+   box under the tabs gives way to the header's search, which opens the same
+   search. Nothing is removed: every control is still on the page. */
+@media (max-width:600px){
+  /* The header on one line: the site's name wraps inside its own box, beside the controls. */
+  [data-one-collection] .top .wrap{flex-wrap:nowrap;column-gap:6px}
+  [data-one-collection] .top .brand{flex:0 1 auto;align-items:center;min-width:0;min-height:40px}
+  [data-one-collection] .top .brand>span:last-child{font-size:15px;line-height:1.15}
+  [data-one-collection] .top .wrap>.theme-toggle,[data-one-collection] .top .search-launch{
+    width:40px;
+    height:40px;
+    flex:none;
+  }
+  [data-one-collection] .top .wallet-button{min-height:40px}
+  /* The collection's band: name and contract on one line beside a small mark. */
+  [data-one-collection] .col-head.desk-band{grid-template-columns:40px minmax(0,1fr);gap:8px 12px;margin:10px 0 8px}
+  [data-one-collection] .desk-band .logo-lg{width:40px;height:40px;border-radius:10px}
+  [data-one-collection] .desk-band .logo-lg.logo-plain{font-size:20px}
+  [data-one-collection] .desk-band h1{font-size:20px;line-height:1.2}
+  [data-one-collection] .desk-band .where{margin-top:1px;gap:2px 10px;font-size:12px}
+  /* The contract's copy button is a full-size target that overlaps the lines around it, so the line stays short. */
+  [data-one-collection] .desk-band .where .addr{min-height:32px;margin-block:-4px;font-size:12px}
+  [data-one-collection] .desk-band .where .live{font-size:12px}
+  /* The connection's word changes once the page connects ("Connecting", "Live",
+     "Reconnecting"); its box keeps the width of the longest, so the line never rewraps. */
+  [data-one-collection] .desk-band .live>span{display:inline-flex;flex-direction:column}
+  [data-one-collection] .desk-band .live>span::after{content:"Reconnecting";height:0;overflow:hidden;visibility:hidden}
+  /* The two prices side by side, with the venue on each label's line; the For sale
+     count on a short line under them, its breakdown by venue opening on focus as
+     on the wider page. Volume, owners and supply are left to the wider page. */
+  [data-one-collection] .desk-band .desk-stats{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    overflow:visible;
+  }
+  [data-one-collection] .desk-band .desk-stats>.stat:nth-child(n+4){display:none}
+  [data-one-collection] .desk-band .desk-stats>.stat{
+    display:grid;
+    grid-template-columns:auto minmax(0,1fr);
+    grid-template-rows:auto minmax(22px,auto);
+    align-items:baseline;
+    column-gap:8px;
+    min-width:0;
+    padding:4px 10px 4px 0;
+  }
+  [data-one-collection] .desk-band .desk-stats>.stat:nth-child(2){padding:4px 0 4px 12px;border-right:0}
+  [data-one-collection] .desk-band .desk-stats>.stat[data-stat="For sale"]{
+    grid-column:1/-1;
+    display:flex;
+    align-items:baseline;
+    gap:8px;
+    padding:3px 0;
+    border-right:0;
+    border-left:0;
+    border-top:1px solid var(--line);
+  }
+  [data-one-collection] .desk-band .desk-stats>.stat[data-stat="For sale"] dd{
+    display:block;
+    font-size:14px;
+    line-height:1.25;
+  }
+  /* The venue goes on the label's line, so each price has a line of its own. */
+  [data-one-collection] .desk-band .desk-stats .stat dt{grid-area:1/1;font-size:12px}
+  [data-one-collection] .desk-band .desk-stats .stat dd{display:contents}
+  [data-one-collection] .desk-band .desk-stats .stat dd .px{grid-area:2/1/3/3;font-size:17px;line-height:1.3}
+  [data-one-collection] .desk-band .desk-stats .stat dd .src{
+    grid-area:1/2;
+    justify-self:end;
+    margin:0;
+    font-size:12px;
+    white-space:nowrap;
+  }
+  [data-one-collection] .desk-band .desk-actions .btn{min-height:40px;padding-block:0}
+  /* The views: three equal tabs, each with its count under its name. */
+  [data-one-collection] .desk-toolbar{
+    grid-template-columns:auto minmax(0,1fr) auto auto;
+    grid-template-areas:"tabs tabs tabs tabs" "filter sort layout market";
+    gap:6px;
+    padding:6px 0;
+    overflow:visible;
+  }
+  [data-one-collection] .desk-toolbar .desk-search{display:none}
+  [data-one-collection] .desk-toolbar>.desk-tabs{
+    display:grid;
+    grid-auto-flow:column;
+    grid-auto-columns:minmax(0,1fr);
+    justify-self:stretch;
+    max-width:none;
+    overflow:visible;
+  }
+  [data-one-collection] .desk-tabs>a{
+    flex-direction:column;
+    justify-content:center;
+    gap:0;
+    height:auto;
+    min-height:40px;
+    padding:3px 4px;
+    line-height:1.2;
+    text-align:center;
+    white-space:nowrap;
+  }
+  [data-one-collection] .desk-tabs span{min-width:0;font-size:12px;font-weight:500}
+  [data-one-collection] .desk-toolbar>.btn,[data-one-collection] .desk-toolbar .desk-sort{height:36px;min-height:36px}
+  [data-one-collection] .desk-toolbar>[data-desk-filters]{align-items:center;justify-content:center;padding:0 14px}
+  [data-one-collection] .desk-toolbar .desk-sort{max-width:none}
+  [data-one-collection] .desk-toolbar .view-toggle button{height:34px;padding:0 10px}
+  [data-one-collection] .desk-toolbar .desk-market-toggle{width:40px;padding:0;justify-content:center}
+  /* All items: the reading note and the loading controls in one short line each.
+     The loading controls hold their place while the page script prepares them. */
+  [data-one-collection] .market-layout .catalogue-status{margin:0;font-size:12px;line-height:1.4}
+  [data-one-collection] .catalogue-loading{flex-wrap:wrap;align-items:center;gap:4px 10px;margin:4px 0 0}
+  [data-one-collection] .catalogue-loading[hidden]{display:flex;visibility:hidden}
+  [data-one-collection] .catalogue-loading label{min-height:32px;font-size:13px}
+  [data-one-collection] .catalogue-loading input{width:24px;height:24px;margin:0}
+  [data-one-collection] .catalogue-loading .btn{height:32px;padding:0 10px;font-size:13px}
+  [data-one-collection] .catalogue-loading .note{margin:0 0 0 auto;font-size:12px;white-space:nowrap}
+  /* The bar at the foot of the page is opaque, and the page ends clear of it. */
+  /* The list's column names are in each row already; the cart button is a full-size target. */
+  [data-one-collection]:is(:root[data-view="rows"] *) .list-wrap .list-head{display:none}
+  [data-one-collection]:is(:root[data-view="rows"] *) .list-wrap .pick:not(.random-add){height:40px;min-width:40px}
+  [data-one-collection]:is(:root[data-view="rows"] *) .catalogue-inventory .pick{height:40px;min-width:40px}
+  [data-one-collection]:is(:root[data-view="rows"] *) .list-wrap :is(.price-note,.match-note,.src){font-size:12px}
+  /* The book's tables fit the screen: amounts wrap inside their columns. */
+  [data-one-collection] .books table{table-layout:fixed;font-size:13px}
+  [data-one-collection] .books :is(th,td){padding-right:6px;overflow-wrap:anywhere}
+  [data-one-collection] .books :is(th,td):last-child{padding-right:0}
+  [data-one-collection] .books :is(th,td).num{white-space:normal}
+  /* The random pick's row: its note in readable print. */
+  [data-one-collection] .random-note{font-size:12px;line-height:1.35}
+  /* The bar's controls are full-size targets. */
+  [data-one-collection] .actionbar .bar-mode>button{height:34px}
+  [data-one-collection] .actionbar .bar-sweep input[type=range]{height:32px}
+  [data-one-collection] .actionbar .stepper{height:36px}
+  [data-one-collection] .actionbar .stepper button{width:32px;height:34px}
+  [data-one-collection] .sweep{background:var(--paper);-webkit-backdrop-filter:none;backdrop-filter:none}
+  [data-one-collection]:has(.market-layout){padding-bottom:calc(var(--bar-h) + 64px)}
+}
+/* The filter summary keeps no room for itself on a phone: there the page script
+   fills it with the count alone, which a phone hides, so the room would only close up. */
+@media (max-width:560px){
+  [data-one-collection] #filter-active:empty{display:none}
+}
+/* The landing page's links to each feature are full-size targets on a phone. */
+@media (max-width:600px){
+  [data-one-collection] .landing-feature a{display:inline-flex;align-items:center;min-height:32px}
+}
+@media (max-width:374px){
+  [data-one-collection] .col-head.desk-band{grid-template-columns:36px minmax(0,1fr);row-gap:8px;margin:8px 0 6px}
+  [data-one-collection] .desk-band .desk-stats>.stat,[data-one-collection] .desk-band .desk-stats>.stat:nth-child(2){padding-block:4px}
+  [data-one-collection] .desk-toolbar{gap:6px;padding:6px 0}
+  [data-one-collection] .desk-toolbar>.desk-tabs>a{min-height:40px}
+  [data-one-collection] .catalogue-loading{margin-top:2px}
+  [data-one-collection] .desk-band .logo-lg{width:36px;height:36px}
+  [data-one-collection] .desk-band .where{column-gap:8px}
+  /* A one-collection site's collection is always on Ethereum; the narrowest
+     phones leave the chain's name to the item pages, so the contract and the
+     connection share one line. */
+  [data-one-collection] .desk-band .where>span:not(.live,.tag){display:none}
+  [data-one-collection] .desk-band .where .live{gap:5px}
+}
+/* The narrowest phones: the list starts right under its controls, and the random
+   pick's row is tighter, so it fits above the bar with its note. */
+@media (max-width:374px){
+  [data-one-collection] .market-layout>.market-inventory>.list-wrap{margin-top:0}
+  [data-one-collection]:is(:root[data-view="rows"] *) .list-wrap .random-card{padding-block:5px}
+  [data-one-collection]:is(:root[data-view="rows"] *) .list-wrap .random-card .random-note{line-height:1.3}
+  [data-one-collection]:is(:root[data-view="rows"] *) .list-wrap .random-card :is(.random-qty,.random-add){min-height:36px}
+}
+@media (max-width:430px){
+  [data-one-collection] .desk-toolbar{
+    grid-template-columns:auto minmax(0,1fr) auto;
+    grid-template-areas:"tabs tabs tabs" "filter sort market" "layout layout layout";
+  }
+  [data-one-collection] .desk-toolbar .view-toggle{justify-self:start}
+}
+/* A row's price on a phone: every row's token column is as wide, so every price
+   wraps the same way, between its amount and its venue first. */
+@media (max-width:600px){
+  @container catalogue (max-width:439px){
+    [data-one-collection]:is(:root[data-view="rows"] *) .catalogue-inventory .token-tile>.card{
+      grid-template-columns:36px minmax(4.2em,max-content) minmax(0,1fr);
+    }
+  }
+  [data-one-collection]:is(:root[data-view="rows"] *) .catalogue-inventory .token-tile .cat-market{text-wrap:balance}
+}
+/* In cards, a random pick from a pool is a strip across the grid rather than a
+   card, since it has no art of its own, and it comes after the first two cards:
+   the page script adds it once the pool's price is read, and the cards already
+   on the first screen then stay where they are. */
+@media (max-width:600px){
+  [data-one-collection]:is(:root[data-view="grid"] *) .list-wrap .grid>.random-card{
+    grid-column:1/-1;
+    display:grid;
+    grid-template-columns:44px minmax(0,1fr) auto;
+    align-items:center;
+    gap:6px 12px;
+    padding:10px 12px;
+  }
+  [data-one-collection]:is(:root[data-view="grid"] *) .list-wrap .grid>.random-card{order:1}
+  [data-one-collection]:is(:root[data-view="grid"] *) .list-wrap .grid>.random-card~:nth-child(n+3 of :not(.random-card)){order:2}
+  [data-one-collection]:is(:root[data-view="grid"] *) .list-wrap .random-card .art-random{
+    grid-row:1;
+    width:44px;
+    height:44px;
+    margin:0;
+  }
+  [data-one-collection]:is(:root[data-view="grid"] *) .list-wrap .random-card .random-mark{
+    width:62%;
+    border-width:2px;
+    font-size:16px;
+  }
+  [data-one-collection]:is(:root[data-view="grid"] *) .list-wrap .random-card .card-line{
+    grid-row:1;
+    margin:0;
+    min-width:0;
+  }
+  [data-one-collection]:is(:root[data-view="grid"] *) .list-wrap .random-card .random-price{
+    grid-row:1;
+    margin:0;
+    text-align:right;
+  }
+  [data-one-collection]:is(:root[data-view="grid"] *) .list-wrap .random-card .random-row{grid-column:2/-1;margin:0}
+  [data-one-collection]:is(:root[data-view="grid"] *) .list-wrap .random-card .random-add{
+    flex:none;
+    width:auto;
+    height:40px;
+    padding:0 14px;
+  }
+  [data-one-collection]:is(:root[data-view="grid"] *) .list-wrap .random-card .random-note{grid-column:2/-1;margin:0}
+}
+/* The landing page's figures: a price keeps its unit on its own line. With three
+   figures each takes the room its own text needs, and the count between the two
+   prices stays on one line (it once shrank to nothing and wrapped a word a line);
+   on a phone the two prices share the first line and the count takes the line
+   under them. */
+[data-one-collection] .landing-figures:has(>.landing-figure:nth-child(3):last-child){
+  grid-template-columns:fit-content(35%) fit-content(30%) fit-content(35%);
+  justify-content:start;
+}
+[data-one-collection] .landing-figures:has(>.landing-figure:nth-child(3):last-child)>.landing-figure:not(:last-child){
+  padding-right:16px;
+  margin-right:16px;
+}
+[data-one-collection] .landing-figures:has(>.landing-figure:nth-child(3):last-child)>.landing-figure:nth-child(2) dd{
+  white-space:nowrap;
+}
+/* Up to 1100 wide the column beside the pictures has no room for three in a row. */
+@media (max-width:1100px){
+  [data-one-collection] .landing-figures:has(>.landing-figure:nth-child(3):last-child){
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    row-gap:10px;
+  }
+  [data-one-collection] .landing-figures:has(>.landing-figure:nth-child(3):last-child)>.landing-figure:nth-child(2){
+    order:3;
+    grid-column:1/-1;
+    margin-right:0;
+    padding:10px 0 0;
+    border-right:0;
+    border-top:1px solid var(--line);
+  }
+}

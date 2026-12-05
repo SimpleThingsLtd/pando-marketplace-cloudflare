@@ -1,0 +1,91 @@
+/*
+ * The Gallery design's colours, type, spacing and corner sizes, light and dark.
+ * Change a value here and every page follows. The first block is light, the
+ * second is dark: the header's toggle switches between them.
+ *
+ * Gallery is warm paper and ink with one earth colour, so that the art on the
+ * page carries the colour. Every text colour here meets WCAG AA (4.5:1) on
+ * --paper, --raise and --wash in its own mode; check a new value before
+ * changing one.
+ */
+@font-face{
+  font-family:"Hanken Grotesk";
+  src:url("/fonts/hanken-grotesk.woff2") format("woff2");
+  font-weight:100 900;
+  font-display:swap;
+}
+:root{
+  --paper:#f7f5f0;
+  --wash:#efebe3;
+  --line:#ddd6ca;
+  --ink:#1c1a17;
+  --soft:#57524a;
+  --faint:#686258;
+  --accent:#9a3d17;
+  --accent-wash:#f5e5da;
+  --opensea:#1b5fbd;
+  --nftx:#a8235a;
+  --punks:#45686f;
+  --warn:#8f4407;
+  --bid:#0b6f5d;
+  --ask:#b73d0b;
+  --code-bg:#1c1a17;
+  --code-ink:#efebe3;
+  --code-soft:#a59d90;
+  --font:"Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;
+  --s1:4px;
+  --s2:8px;
+  --s3:12px;
+  --s4:18px;
+  --s5:26px;
+  --s6:40px;
+  --r1:4px;
+  --r2:6px;
+  --r3:8px;
+  --r4:12px;
+  --t-xs:12px;
+  --t-sm:13px;
+  --t-md:15px;
+  --t-lg:17px;
+  --t-xl:22px;
+  --t-2xl:34px;
+  --raise:#fffdf9;
+  --on-accent:#fff;
+  --accent-strong:#7a2f10;
+  --warn-wash:#f8ead8;
+  --shadow:0 18px 48px rgb(28 26 23/.12);
+  --scrim:rgb(28 26 23/.5);
+  --mat:#ebe6dc;
+  --tile-min:200px;
+  --gutter:clamp(16px,3vw,40px);
+  color-scheme:light;
+}
+/* Light is the default; the header toggle (public/theme.js) sets dark. */
+:root[data-theme="dark"]{
+  --paper:#12110f;
+  --wash:#1d1b18;
+  --line:#34302a;
+  --ink:#f2eee7;
+  --soft:#b8b0a4;
+  --faint:#9f978a;
+  --accent:#e8956a;
+  --accent-wash:#2e1c12;
+  --opensea:#73a9f5;
+  --nftx:#ef77a6;
+  --punks:#98bec9;
+  --warn:#f0a65e;
+  --bid:#3cc2a4;
+  --ask:#f08250;
+  --code-bg:#1d1b18;
+  --code-ink:#efebe3;
+  --code-soft:#a59d90;
+  --raise:#191815;
+  --on-accent:#2a1206;
+  --accent-strong:#f3b18d;
+  --warn-wash:#2c1f10;
+  --shadow:0 18px 48px rgb(0 0 0/.55);
+  --scrim:rgb(0 0 0/.62);
+  --mat:#1f1d1a;
+  color-scheme:dark;
+}

@@ -1,0 +1,36 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "operator-nft-marketplace",
+  "main": "./examples/cloudflare-marketplace/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Stages the static assets and builds the design under themes/ into the bundle.
+  "build": { "command": "node examples/operator-ink/build-wallet.mjs", "watch_dir": "themes" },
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  // MARKET_SETUP_UNLOCK is normally unset. Set it in the dashboard only to replace stored settings.
+  "durable_objects": {
+    "bindings": [
+      { "name": "BOOK", "class_name": "OperatorBook" },
+      { "name": "REGISTRY", "class_name": "OperatorRegistry" },
+      { "name": "SETTINGS", "class_name": "OperatorSettingsStorage" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["OperatorBook", "OperatorRegistry"] },
+    { "tag": "v2", "new_sqlite_classes": ["OperatorSettingsStorage"] }
+  ],
+  // With no bucket_name Wrangler provisions a bucket for this Worker and binding.
+  "r2_buckets": [{ "binding": "MEDIA" }],
+  "images": { "binding": "IMAGES" },
+  "ratelimits": [
+    { "name": "CHAIN_READS", "namespace_id": "8101", "simple": { "limit": 60, "period": 60 } },
+    { "name": "WALLET_READS", "namespace_id": "8102", "simple": { "limit": 30, "period": 60 } }
+  ],
+  "assets": { "binding": "ASSETS", "directory": "./examples/cloudflare-marketplace/.wrangler/operator-assets-current", "run_worker_first": true },
+  // No Cron Trigger, on purpose. Once a scheduled run has executed on a new deployment, the first
+  // Durable Object a visitor creates lands far from that visitor and stays there (placement.ts has
+  // the measurements). Each book keeps its own alarm, and a page view starts or restarts it.
+  "version_metadata": { "binding": "CF_VERSION" }
+}

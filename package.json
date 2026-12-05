@@ -1,0 +1,33 @@
+{
+  "name": "collection-marketplace",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "apps/api",
+    "packages/shared"
+  ],
+  "cloudflare": {
+    "bindings": {
+      "MARKET_ADMIN_TOKEN": {
+        "description": "Choose at least 32 random characters. Save the token to claim your site at /setup and manage operator data."
+      }
+    }
+  },
+  "scripts": {
+    "dev": "node examples/operator-ink/build-wallet.mjs dev",
+    "deploy": "node examples/operator-ink/build-wallet.mjs deploy",
+    "check:theme": "node apps/api/src/ui/design-build.mjs --check",
+    "check:release": "node check-release.mjs",
+    "update": "node update.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.162.0"
+  },
+  "overrides": {
+    "ws": "8.23.1"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Gallery",
+  "contract": 1,
+  "defaultView": "grid",
+  "stylesheets": ["site.css", "market.css", "gallery.css"]
+}

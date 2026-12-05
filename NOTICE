@@ -1,0 +1,51 @@
+Pando Exchange marketplace template
+Copyright 2026 Simple Things Ltd
+
+Licensed under the Apache License, Version 2.0. The licence's text is in
+LICENSE. The licence grants no right to use the names Pando and Pando
+Exchange.
+
+This template includes the following third-party material.
+
+Hanken Grotesk
+  File: apps/api/public/fonts/hanken-grotesk.woff2
+  Copyright 2021 The Hanken Grotesk Project Authors
+  (https://github.com/marcologous/hanken-grotesk)
+  Licensed under the SIL Open Font License, Version 1.1, not the Apache
+  License. Its licence is in public-font-LICENSE.txt.
+
+Seaport ABI from @opensea/seaport-js
+  File: packages/shared/src/seaport-abi.ts (part of the Seaport ABI,
+  generated from @opensea/seaport-js)
+  Licensed under the MIT License:
+
+  Copyright 2022 Ozone Networks, Inc.
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of this software and associated documentation files (the "Software"),
+  to deal in the Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, sublicense,
+  and/or sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+  DEALINGS IN THE SOFTWARE.
+
+Moon icon adapted from Feather
+  File: apps/api/src/ui/layout.ts (the theme toggle's moon, adapted from
+  the "moon" icon of Feather, https://github.com/feathericons/feather)
+  Licensed under the MIT License, whose permission notice is the one
+  printed above, with this copyright notice:
+
+  Copyright (c) 2013-2023 Cole Bemis
+
+Dependencies installed by npm are not part of this template. Each keeps its
+own licence.

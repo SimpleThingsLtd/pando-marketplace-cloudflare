@@ -1,0 +1,19 @@
+# Marketplace changelog
+
+## 0.1.0
+
+First deployment needs an admin token, and your own OpenSea key if you turn OpenSea on. On Vercel, connect Postgres and supply its connection string. Your own Ethereum RPC is optional on both hosts: until you add one as `RPC_URL`, the site uses a shared public RPC, and its setup page says so. We recommend your own.
+
+At a fee of 0% no fee wallet is needed. To add a fee later, make a new settings code with a rate above 0% and your fee wallet and follow **Change settings** on `/setup`, or, on a site set up by hand, set both `FEE_BPS` and `FEE_RECIPIENT` and redeploy.
+
+On Cloudflare a site with exactly one Ethereum collection opens on a landing page for that collection. Each sentence and figure on it says only what a current read shows, and it says when it is reading for the first time or a read has failed or aged out. A design's `theme.json` can set `"home": "collection"` to open on the collection's items instead.
+
+Your site's look is in `themes/<design>/`. An update never replaces a design file you edited: an untouched file takes the new default, an edited one is merged, and a conflict keeps your file and shows you the change. See the [design guide](docs/marketplace-design.md).
+
+Run one marketplace per Cloudflare account for now: the template fixes its rate-limit namespace identifiers in its Wrangler configuration, which you should not edit.
+
+Deploy into your own hosting account, then open setup on your site with the settings code from the builder. Review the collection, fee and wallet before saving.
+
+Each tagged template includes a file manifest. Run `npm run check:release` to check your copy. Later releases can be reviewed on a branch with `npm run update`.
+
+The updater leaves you on your current branch and tells you what to review. The weekly workflow opens an issue for changes that need approval by hand. Before pushing any update branch, follow the branch-build settings in the [update guide](docs/marketplace-updates.md).
