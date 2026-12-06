@@ -59,7 +59,7 @@ On Vercel, sellers can return to **Pending listing transactions** in the same br
 
 ## Add a new collection
 
-Space Poggers and Bastard Gan Punks V2 are in the Ethereum starter list. The separate [THINKERS_ setup](marketplace-operator-ink.md) enables an Ink mainnet market. The templates exclude the Ethereum Meebits contract under the project's prior-exploit rule following its launch mint incident.
+Space Poggers and Bastard Gan Punks V2 are in the Ethereum starter list. The separate [THINKERS_ setup](marketplace-operator-ink.md) enables an Ink mainnet market. The Ethereum Meebits contract was excluded under the project's prior-exploit rule after its launch mint incident; from release 0.1.1 it is allowed, and it needs the operator's own review like any collection outside the reviewed list.
 
 ### Set up Ethereum trading on your domain
 

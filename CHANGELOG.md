@@ -1,5 +1,11 @@
 # Marketplace changelog
 
+## 0.1.1
+
+The Ethereum Meebits contract (`0x7bd29408f11d2bfc23c34f18275bbf23bb716bc7`) is no longer on the shipped list of refused contracts. It was excluded for its 2021 launch-mint incident, which concerned how its rare tokens were first allocated, not approvals or transfers. Meebits is not on the reviewed list, so a Meebits marketplace still needs your own review of the contract at setup, as any such collection does.
+
+No new secret or step by hand is needed.
+
 ## 0.1.0
 
 First deployment needs an admin token, and your own OpenSea key if you turn OpenSea on. On Vercel, connect Postgres and supply its connection string. Your own Ethereum RPC is optional on both hosts: until you add one as `RPC_URL`, the site uses a shared public RPC, and its setup page says so. We recommend your own.

@@ -2,10 +2,10 @@
   "format": 3,
   "name": "pando-marketplace-cloudflare",
   "host": "cloudflare",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "repository": "https://github.com/SimpleThingsLtd/pando-marketplace-cloudflare",
   "security": false,
-  "changelog": "First deployment needs an admin token, and your own OpenSea key if you turn OpenSea on. On Vercel, connect Postgres and supply its connection string. Your own Ethereum RPC is optional on both hosts: until you add one as `RPC_URL`, the site uses a shared public RPC, and its setup page says so. We recommend your own.\n\nAt a fee of 0% no fee wallet is needed. To add a fee later, make a new settings code with a rate above 0% and your fee wallet and follow **Change settings** on `/setup`, or, on a site set up by hand, set both `FEE_BPS` and `FEE_RECIPIENT` and redeploy.\n\nOn Cloudflare a site with exactly one Ethereum collection opens on a landing page for that collection. Each sentence and figure on it says only what a current read shows, and it says when it is reading for the first time or a read has failed or aged out. A design's `theme.json` can set `\"home\": \"collection\"` to open on the collection's items instead.\n\nYour site's look is in `themes/<design>/`. An update never replaces a design file you edited: an untouched file takes the new default, an edited one is merged, and a conflict keeps your file and shows you the change. See the [design guide](docs/marketplace-design.md).\n\nRun one marketplace per Cloudflare account for now: the template fixes its rate-limit namespace identifiers in its Wrangler configuration, which you should not edit.\n\nDeploy into your own hosting account, then open setup on your site with the settings code from the builder. Review the collection, fee and wallet before saving.\n\nEach tagged template includes a file manifest. Run `npm run check:release` to check your copy. Later releases can be reviewed on a branch with `npm run update`.\n\nThe updater leaves you on your current branch and tells you what to review. The weekly workflow opens an issue for changes that need approval by hand. Before pushing any update branch, follow the branch-build settings in the [update guide](docs/marketplace-updates.md).",
+  "changelog": "The Ethereum Meebits contract (`0x7bd29408f11d2bfc23c34f18275bbf23bb716bc7`) is no longer on the shipped list of refused contracts. It was excluded for its 2021 launch-mint incident, which concerned how its rare tokens were first allocated, not approvals or transfers. Meebits is not on the reviewed list, so a Meebits marketplace still needs your own review of the contract at setup, as any such collection does.\n\nNo new secret or step by hand is needed.",
   "files": {
     ".dev.vars.example": {
       "layer": "engine",
@@ -35,7 +35,7 @@
     "CHANGELOG.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "c7624e232cf4f98f2f9fc9bac5745abba6a06e775c5e5d2b25f783939ee07667"
+      "sha256": "f0b4c8e98869eb20d2c666b03f9819fd605f7d1181a2fc3e5f13f6db88e32807"
     },
     "LICENSE": {
       "layer": "engine",
@@ -580,7 +580,7 @@
     "docs/marketplace-operator.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "013cc126d969ec245344a1ac561af0d970f6da0d1cb1205ee7f7f24015862bde"
+      "sha256": "2dee5bae5965a7e310a9ad4a44b790a1909cc0255c31d6190d08fb443ce79c9e"
     },
     "docs/marketplace-updates.md": {
       "layer": "engine",
@@ -810,7 +810,7 @@
     "examples/operator-setup/version.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "9efabca2cae4f5ef69abfd7ce5aa3cea5b5bfb1b05e0e3eccbc85831154d4648"
+      "sha256": "a0130c476d24ef941f834313eadd92760f7697c6bda1a8345835d6f95fe4c844"
     },
     "operator-settings.example": {
       "layer": "engine",
@@ -835,7 +835,7 @@
     "packages/shared/src/compromised.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "8ec6fd4ae6798e40d0b1d5e120bf73ea8c7529c18770500474a285264c781a11"
+      "sha256": "80f0c5de2cb3c5e5df2c2e89f6298a4343d13314d096d73355cd1a14cce34d24"
     },
     "packages/shared/src/fees.ts": {
       "layer": "engine",

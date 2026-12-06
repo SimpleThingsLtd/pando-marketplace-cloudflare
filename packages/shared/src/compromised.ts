@@ -8,6 +8,10 @@
 // that names one of these, in any form: a transaction target, an approval
 // spender inside calldata, or a typed-data domain (apps/api/src/http.ts
 // refuseCompromised), and a test keeps them out of the code.
+//
+// Meebits (0x7bd29408f11d2bfc23c34f18275bbf23bb716bc7) was on this list until release 0.1.1,
+// for its May 2021 launch-mint incident. It came off on 6 December 2026: the incident
+// concerned how its rare tokens were first allocated, not approvals or transfers.
 
 export interface CompromisedContract {
   name: string;
@@ -18,12 +22,6 @@ export interface CompromisedContract {
 }
 
 export const COMPROMISED_CONTRACTS: Record<string, CompromisedContract> = {
-  "0x7bd29408f11d2bfc23c34f18275bbf23bb716bc7": {
-    name: "Meebits",
-    reason: "The ERC-721 and launch mint share this deployment. Its May 2021 mint exploit affected the allocation of rare tokens. The collection falls under the marketplace rule excluding previously exploited contracts.",
-    since: "2021-05-08",
-    sources: ["docs/contract-vetting-2026-11-29-operator-collections.md"],
-  },
   "0x9a1d00bed7cd04bcda516d721a596eb22aac6834": {
     name: "Limit Break Payment Processor v2",
     reason:
