@@ -1,5 +1,7 @@
 # Updating your marketplace
 
+[Get release updates](https://github.com/SimpleThingsLtd/pando-marketplace-cloudflare). On GitHub, choose **Watch → Custom → Releases** to hear when a new version is available. [Read the release notes](https://github.com/SimpleThingsLtd/pando-marketplace-cloudflare/releases).
+
 ## Before the first update
 
 Pushing a branch to a connected repository can run its code on your host before review. A branch build can receive production secrets if you have shared them with previews.
@@ -52,4 +54,4 @@ The template publishes the files and the manifest together. Their hashes and Git
 
 A next step would be to sign release tags with a dedicated signing key. Copies would ship with the public verification key and check the signature before preparing an update. That signature check has yet to be built.
 
-The release and update steps were exercised with local Git repositories and a stand-in for the GitHub CLI. They have not been run against GitHub, Vercel or Cloudflare.
+A local copy of the published v0.1.1 template prepared an update to v0.1.2. The weekly workflow opening a pull request in an operator’s GitHub repository still awaits a live check.

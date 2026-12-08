@@ -1,0 +1,52 @@
+name: Publish marketplace release notes
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # Operator repositories receive this file with the template.
+    if: github.repository_id == '1485226496' && !github.event.deleted
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the tagged template
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(jq -er .version release.json)"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")"
+          node check-release.mjs
+
+  announce:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish the notes from the checked commit
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/release.json?ref=$GITHUB_SHA" > manifest.json
+          jq -er '.changelog | select(length > 0)' manifest.json > notes.md
+          tag=$GITHUB_REF_NAME
+          prerelease=false
+          set --
+          if [[ "${tag%%+*}" == *-* ]]; then
+            prerelease=true
+            set -- --prerelease --latest=false
+          fi
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" --json body,isDraft,isPrerelease > existing.json; then
+            jq -e --rawfile notes notes.md --argjson pre "$prerelease" \
+              '(.isDraft == false) and (.isPrerelease == $pre) and ((.body | rtrimstr("\n")) == ($notes | rtrimstr("\n")))' existing.json
+          else
+            gh release create "$tag" -R "$GITHUB_REPOSITORY" --verify-tag --title "Marketplace $tag" --notes-file notes.md "$@"
+          fi

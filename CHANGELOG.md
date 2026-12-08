@@ -1,5 +1,11 @@
 # Marketplace changelog
 
+## 0.1.3
+
+Cloudflare operators can subscribe to release announcements from the template README or at the end of their site's setup page. Open **Get release updates** and choose **Watch → Custom → Releases** on GitHub.
+
+This release adds a GitHub workflow that publishes notes in the official template repository. Your weekly updater opens a manual-update issue because a workflow file changed. Review the workflow and run `npm run update -- --allow-files-that-run` to prepare your update branch. Your existing settings continue to work. There are no new secrets or data migrations.
+
 ## 0.1.2
 
 Meebits (`0x7bd29408f11d2bfc23c34f18275bbf23bb716bc7`) is built in, with the OpenSea slug `meebits`, so a Meebits marketplace no longer needs its name and slug typed at setup. A site whose settings already name Meebits as a collection of your own keeps working: that entry is now left out, and the built-in details are used. The same holds for an entry naming any built-in collection. A settings code for Meebits made before this release is refused as not in its written form: make a new one in the builder.

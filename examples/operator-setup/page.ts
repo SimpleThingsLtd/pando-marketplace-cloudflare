@@ -189,7 +189,8 @@ ${databaseMissing && (settings || hosting) ? `<p class="note">${databaseCheckNot
 <noscript><p>Turn on JavaScript and reload to run the setup checks. You can also <a href="/setup/status">read the checks as text</a>.</p></noscript>
 ${settings ? openSeaSection(settings, stored) : ""}
 ${stored && settings ? `<details class="block replace"><summary>Change settings</summary>${changeSteps(offers, unlock)}<button id="replace-settings" class="quiet block" type="button" hidden>Enter a new code</button></details>` : ""}
-</div><div class="foot" id="finish-actions" hidden><button class="quiet" id="retry-checks" type="button" hidden>Check again</button><a class="btn" id="open-market" href="/" hidden>Open your marketplace</a></div></section>
+</div><div class="foot" id="finish-actions" hidden><button class="quiet" id="retry-checks" type="button" hidden>Check again</button><a class="btn" id="open-market" href="/" hidden>Open your marketplace</a></div>
+${host === "Cloudflare" && settings ? `<p class="note">Want to hear when Pando Exchange publishes a new marketplace version? <a href="https://github.com/SimpleThingsLtd/pando-marketplace-cloudflare" rel="noreferrer" target="_blank">Get release updates</a> on GitHub. Choose <b>Watch → Custom → Releases</b>.</p>` : ""}</section>
 ${hosting ? ""
   : !effective ? `<section class="step"><h1>Couldn't read settings storage.</h1><p>Check your hosting dashboard, then reload this page.</p></section>`
   : `<section id="enter" ${settings ? "hidden" : ""} aria-labelledby="enter-title"><div class="step">
