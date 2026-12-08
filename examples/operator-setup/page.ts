@@ -109,7 +109,7 @@ ${purge}</details>`;
 /**
  * The field the key check points at when OpenSea does not list the first collection's contract under its
  * slug (probes.ts slugMismatch). Hidden until that line says so (browser.js). Only for stored settings and a
- * collection the operator reviewed themselves: the change goes through OPTIONS_PATH and keeps the order binding.
+ * collection the operator named themselves: the change goes through OPTIONS_PATH and keeps the order binding.
  */
 function slugForm(own: { address: string; slug: string }) {
   return `<form id="slug-form" class="block" autocomplete="off" data-collection="${esc(own.address)}" hidden>
@@ -214,7 +214,7 @@ ${hosting ? ""
 <ul>${secrets.map(name => `<li><code>${name}</code>${name === "RPC_URL" ? ` is optional. Your marketplace uses the shared public ${settings?.chainId === SEPOLIA ? "Sepolia" : "Ethereum"} RPC if you leave it unset.` : ""}</li>`).join("")}</ul>
 ${databaseMissing && !settings && !hosting ? `<p>${databaseCheckNote}</p>` : ""}
 ${settings?.chainId === SEPOLIA ? `<p>To use hosting variables, set <code>MARKET_CHAIN_ID</code> to 11155111, <code>MARKET_COLLECTIONS</code> and <code>FEE_BPS</code>. Set <code>FEE_RECIPIENT</code> when the fee is above 0%. To add a fee later, set both fee variables and redeploy. Name each Sepolia collection in the JSON array in <code>MARKET_REVIEWED_COLLECTIONS</code>, with its address, a name and an empty OpenSea slug. OpenSea and NFTX V2 are not on the Sepolia test network, and the optional indexed data covers Ethereum and Ink only. Leave <code>PANDO_DATA_ORIGIN</code> unset. Unset, <code>MARKET_VENUES</code> means your own listings and offers and NFTX V4's test pools; set it to <code>native</code> for your own only.</p>`
-  : `<p>To use hosting variables, set <code>MARKET_CHAIN_ID</code>, <code>MARKET_COLLECTIONS</code> and <code>FEE_BPS</code>. Set <code>FEE_RECIPIENT</code> when the fee is above 0%. To add a fee later, set both fee variables and redeploy. For an Ethereum collection you have independently reviewed, append a record to the JSON array in <code>MARKET_REVIEWED_COLLECTIONS</code>. You can set <code>PANDO_DATA_ORIGIN</code> for optional indexed data.</p>`}
+  : `<p>To use hosting variables, set <code>MARKET_CHAIN_ID</code>, <code>MARKET_COLLECTIONS</code> and <code>FEE_BPS</code>. Set <code>FEE_RECIPIENT</code> when the fee is above 0%. To add a fee later, set both fee variables and redeploy. For an Ethereum collection that is not built in, append a record to the JSON array in <code>MARKET_REVIEWED_COLLECTIONS</code>. You can set <code>PANDO_DATA_ORIGIN</code> for optional indexed data.</p>`}
 ${dataConfigured ? '<p><a href="/operator/data">Operator data</a></p>' : ""}</details>
 </main></body></html>`;
   return new Response(html, { status, headers: { ...setupHeaders, "Content-Type": "text/html; charset=utf-8" } });

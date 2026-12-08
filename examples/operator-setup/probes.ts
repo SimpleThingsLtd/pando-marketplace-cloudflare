@@ -103,11 +103,11 @@ function tracedTransfer(value: unknown): boolean {
  * The setup page's sentences for a slug OpenSea does not hold, or holds for another contract. Each says
  * where the slug can be corrected: the field under the checks for stored settings (claim.ts changeOptions),
  * the hosting dashboard for a site set up by hand (claim.ts status picks it), and nowhere on the site for
- * a slug that comes with this kit's reviewed list or THINKERS_.
+ * a slug that comes with this kit's built-in list or THINKERS_.
  */
 export const slugMismatch = "OpenSea doesn't list your collection's contract under its slug. Correct the OpenSea slug below.";
 export const slugMismatchByHand = "OpenSea doesn't list your collection's contract under its slug. Correct its openseaSlug in MARKET_REVIEWED_COLLECTIONS in your hosting dashboard.";
-export const slugMismatchFixed = "OpenSea doesn't list this collection's contract under the reviewed list's slug. Switch OpenSea off, or update your marketplace once a release corrects the list.";
+export const slugMismatchFixed = "OpenSea doesn't list this collection's contract under the slug that comes with the template. Switch OpenSea off, or update your marketplace once a release corrects it.";
 const slugSentences: string[] = [slugMismatch, slugMismatchByHand, slugMismatchFixed];
 
 /**
@@ -129,8 +129,8 @@ function firstCollection(settings: OperatorSettings): { slug: string; address: s
 }
 
 /**
- * The first collection's OpenSea slug when the operator reviewed that collection themselves, on Ethereum:
- * the one slug the key check reads that the setup page can correct in place. Null for the reviewed list's
+ * The first collection's OpenSea slug when the operator named that collection themselves, on Ethereum:
+ * the one slug the key check reads that the setup page can correct in place. Null for the built-in
  * collections, THINKERS_ and Sepolia, whose slugs are not the operator's to change.
  */
 export function ownOpenSeaSlug(settings: OperatorSettings): { address: string; slug: string } | null {

@@ -2,10 +2,10 @@
   "format": 3,
   "name": "pando-marketplace-cloudflare",
   "host": "cloudflare",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "repository": "https://github.com/SimpleThingsLtd/pando-marketplace-cloudflare",
   "security": false,
-  "changelog": "The Ethereum Meebits contract (`0x7bd29408f11d2bfc23c34f18275bbf23bb716bc7`) is no longer on the shipped list of refused contracts. It was excluded for its 2021 launch-mint incident, which concerned how its rare tokens were first allocated, not approvals or transfers. Meebits is not on the reviewed list, so a Meebits marketplace still needs your own review of the contract at setup, as any such collection does.\n\nNo new secret or step by hand is needed.",
+  "changelog": "Meebits (`0x7bd29408f11d2bfc23c34f18275bbf23bb716bc7`) is built in, with the OpenSea slug `meebits`, so a Meebits marketplace no longer needs its name and slug typed at setup. A site whose settings already name Meebits as a collection of your own keeps working: that entry is now left out, and the built-in details are used. The same holds for an entry naming any built-in collection. A settings code for Meebits made before this release is refused as not in its written form: make a new one in the builder.\n\nThe template's own words no longer call its collections reviewed, or a collection you add one you reviewed. The built-in collections are the ones whose details come with the template; any other ERC-721 is one you name. The template does not confirm which contract is a collection's own. The settings field `reviews` and the variable `MARKET_REVIEWED_COLLECTIONS` keep their names.\n\nNo new secret or step by hand is needed.",
   "files": {
     ".dev.vars.example": {
       "layer": "engine",
@@ -35,7 +35,7 @@
     "CHANGELOG.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "f0b4c8e98869eb20d2c666b03f9819fd605f7d1181a2fc3e5f13f6db88e32807"
+      "sha256": "330fb41a6c6d5273119205d8cd014524fc4fd6fd2256bcc6d7f1d6bbc2647e59"
     },
     "LICENSE": {
       "layer": "engine",
@@ -50,7 +50,7 @@
     "README.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "3558d4f983bcd862fc00eae277625bdf7e765ae5c9712031765ffdd5dbe3f8cf"
+      "sha256": "6fa1d8cfcea412eb0a34a523cb2be4998e7b82699ea3dc63988ea00dc862153a"
     },
     "apps/api/package.json": {
       "layer": "engine",
@@ -580,7 +580,7 @@
     "docs/marketplace-operator.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "2dee5bae5965a7e310a9ad4a44b790a1909cc0255c31d6190d08fb443ce79c9e"
+      "sha256": "c48b9bb9e2b30e6e3bcd6b301ba8b84aa171990d621a700194da0ebbbd05a9c2"
     },
     "docs/marketplace-updates.md": {
       "layer": "engine",
@@ -650,7 +650,7 @@
     "examples/operator-data/collections.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "906284b16149ce72598ede8e38e2af3f07a7d309d093693f64e9b0b9492db835"
+      "sha256": "14446dea5b2b4e431c2510aa2b388f98a448d89e7c6a46c5655d49de5e2c3879"
     },
     "examples/operator-data/routes.mjs": {
       "layer": "engine",
@@ -750,7 +750,7 @@
     "examples/operator-settings/settings.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "46d2ded2baf546bcd91bb5e138e1cd2afa366095b6b47066c3e8ca2c500ddc96"
+      "sha256": "29026757ea3d75bc9e3dbcf32df9cc519d98b43709fcf0b11ca97527b0e6fcb7"
     },
     "examples/operator-setup/admin-token.ts": {
       "layer": "engine",
@@ -780,12 +780,12 @@
     "examples/operator-setup/page.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "0d6e98d0493596bd9cdce6a45722c817e05f8f42a6bbd76ef363d261da2ef09f"
+      "sha256": "d6c4d02a3afab3173e0456010028719a426a20ec3a9c9191a9e9c149df4f171f"
     },
     "examples/operator-setup/probes.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "266cef41205cbf4065c19985589d3a197f45923ad4ce71db96799b6b6a0abe9b"
+      "sha256": "a2d0792114d6dd6d6157e7280b1f635216a7c7b5d0c9cc1f3383cce36ffce2c6"
     },
     "examples/operator-setup/status-cache.ts": {
       "layer": "engine",
@@ -810,7 +810,7 @@
     "examples/operator-setup/version.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "a0130c476d24ef941f834313eadd92760f7697c6bda1a8345835d6f95fe4c844"
+      "sha256": "f42cacc3982ccbf62e9bf05a76c3edb3b3148df5b96ca46ae75519c4482f10c1"
     },
     "operator-settings.example": {
       "layer": "engine",

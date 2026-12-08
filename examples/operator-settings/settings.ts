@@ -35,7 +35,7 @@ export type OperatorSettings = {
   /** Lowercase contract addresses, in the operator's order. The first is the default collection. */
   collections: string[];
   /**
-   * Ethereum collections outside the reviewed list that the operator reviewed themselves. On Sepolia,
+   * Ethereum collections outside the built-in list that the operator named themselves. On Sepolia,
    * every collection the site lists, named by the operator, each with an empty OpenSea slug.
    */
   reviews: OperatorReview[];
@@ -147,6 +147,9 @@ function origin(value: unknown): string {
  * Checks any value and returns the settings in canonical form: fixed key order,
  * lowercase addresses, venues in VENUES order. Throws SettingsError naming the field.
  */
+/** How many collections the kit has built in: reviewedCollections lists them first. */
+const BUILT_IN_COUNT = reviewedCollections().length;
+
 export function checkSettings(input: unknown): OperatorSettings {
   if (!input || typeof input !== "object" || Array.isArray(input)) return fail("code", "These are not marketplace settings.");
   const raw = input as Record<string, unknown>;
@@ -156,15 +159,15 @@ export function checkSettings(input: unknown): OperatorSettings {
   const ink = chainId === 57073;
   if (chainId === SEPOLIA) return checkTestSettings(raw, chainId);
 
-  if (!Array.isArray(raw.reviews) || raw.reviews.length > maxOperatorReviews) return fail("reviews", "Check the collections you reviewed yourself.");
-  if (ink && raw.reviews.length) return fail("reviews", "An Ink marketplace takes no extra collection reviews.");
+  if (!Array.isArray(raw.reviews) || raw.reviews.length > maxOperatorReviews) return fail("reviews", "Check the collections you named yourself.");
+  if (ink && raw.reviews.length) return fail("reviews", "An Ink marketplace takes no collections of your own.");
   let known;
   try { known = reviewedCollections(raw.reviews.length ? JSON.stringify(raw.reviews) : undefined); }
-  catch { return fail("reviews", "Check the addresses, names and OpenSea slugs of the collections you reviewed yourself."); }
-  const builtIn = known.length - raw.reviews.length;
-  const reviews = known.slice(builtIn).map(({ address, name, openseaSlug }) => ({ address, name, openseaSlug: openseaSlug! }));
+  catch { return fail("reviews", "Check the addresses, names and OpenSea slugs of the collections you named yourself."); }
+  // The operator's own entries follow the built-in ones; one for a built-in contract was left out.
+  const reviews = known.slice(BUILT_IN_COUNT).map(({ address, name, openseaSlug }) => ({ address, name, openseaSlug: openseaSlug! }));
   // Markup characters are allowed here, as they always were: every page escapes a name it draws.
-  if (reviews.some(review => hidden.test(review.name))) return fail("reviews", "Take the hidden characters out of the names of the collections you reviewed yourself.");
+  if (reviews.some(review => hidden.test(review.name))) return fail("reviews", "Take the hidden characters out of the names of the collections you named yourself.");
 
   if (!Array.isArray(raw.collections) || !raw.collections.length || raw.collections.length > MAX_COLLECTIONS ||
       !raw.collections.every(item => typeof item === "string" && lowerAddress.test(item)) ||
@@ -175,7 +178,7 @@ export function checkSettings(input: unknown): OperatorSettings {
   if (ink) {
     if (collections.length !== 1 || collections[0] !== thinkers.address) return fail("collections", "An Ink marketplace lists THINKERS_ on its own.");
   } else if (!collections.every(address => known.some(pin => pin.address === address))) {
-    return fail("collections", "Every collection must be on the reviewed list or reviewed by you.");
+    return fail("collections", "Every collection must be built in or named by you.");
   }
 
   if (!Array.isArray(raw.venues) || !raw.venues.length || new Set(raw.venues).size !== raw.venues.length ||
@@ -279,14 +282,14 @@ export function openSeaSlugFrom(typed: string): string {
 }
 
 /**
- * The same settings with the OpenSea slug of one of the operator's own reviews replaced, checked by
- * checkSettings as any record is. Only an Ethereum collection the operator reviewed themselves has a slug
- * of their choosing: the reviewed list's slugs and THINKERS_ on Ink come with this kit, and a Sepolia
+ * The same settings with the OpenSea slug of one of the operator's own entries replaced, checked by
+ * checkSettings as any record is. Only an Ethereum collection the operator named themselves has a slug
+ * of their choosing: the built-in slugs and THINKERS_ on Ink come with this kit, and a Sepolia
  * collection has none. The setup page's correction of a slug OpenSea does not hold uses this (claim.ts).
  */
 export function withOpenSeaSlug(settings: OperatorSettings, address: string, typed: string): OperatorSettings {
   const index = settings.chainId === 1 ? settings.reviews.findIndex(review => review.address === address) : -1;
-  if (index < 0) return fail("reviews", "Only a collection you reviewed yourself has an OpenSea slug you can correct here.");
+  if (index < 0) return fail("reviews", "Only a collection you named yourself has an OpenSea slug you can correct here.");
   const slug = openSeaSlugFrom(typed);
   if (!OPENSEA_SLUG.test(slug)) return fail("reviews", "Give the collection's OpenSea slug, or its OpenSea link: lowercase letters, digits, - and _.");
   if (reviewedCollections().some(pin => pin.openseaSlug === slug) ||

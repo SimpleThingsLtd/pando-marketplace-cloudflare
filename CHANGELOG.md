@@ -1,5 +1,13 @@
 # Marketplace changelog
 
+## 0.1.2
+
+Meebits (`0x7bd29408f11d2bfc23c34f18275bbf23bb716bc7`) is built in, with the OpenSea slug `meebits`, so a Meebits marketplace no longer needs its name and slug typed at setup. A site whose settings already name Meebits as a collection of your own keeps working: that entry is now left out, and the built-in details are used. The same holds for an entry naming any built-in collection. A settings code for Meebits made before this release is refused as not in its written form: make a new one in the builder.
+
+The template's own words no longer call its collections reviewed, or a collection you add one you reviewed. The built-in collections are the ones whose details come with the template; any other ERC-721 is one you name. The template does not confirm which contract is a collection's own. The settings field `reviews` and the variable `MARKET_REVIEWED_COLLECTIONS` keep their names.
+
+No new secret or step by hand is needed.
+
 ## 0.1.1
 
 The Ethereum Meebits contract (`0x7bd29408f11d2bfc23c34f18275bbf23bb716bc7`) is no longer on the shipped list of refused contracts. It was excluded for its 2021 launch-mint incident, which concerned how its rare tokens were first allocated, not approvals or transfers. Meebits is not on the reviewed list, so a Meebits marketplace still needs your own review of the contract at setup, as any such collection does.

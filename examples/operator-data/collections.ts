@@ -19,6 +19,8 @@ const builtIn = [
   reviewed("Identity MD", "identitymd", "0x0000ec93127baa929e58e97dd0095a2bfb38ec1d"),
   reviewed("Doodles", "doodles-official", "0x8a90cab2b38dba80c64b7734e58ee1db38b8992e"),
   reviewed("Otherdeed Expanded", "otherdeed-expanded", "0x790b2cf29ed4f310bf7641f013c65d4560d28371"),
+  // Allowed on the owner's word on 6 December 2026 (release 0.1.1) and built in from release 0.1.2.
+  reviewed("Meebits", "meebits", "0x7bd29408f11d2bfc23c34f18275bbf23bb716bc7"),
 ];
 
 export const maxOperatorReviews = 100;
@@ -26,10 +28,15 @@ export const maxOperatorReviews = 100;
 /** An OpenSea collection slug as an operator's review may name it: the one rule, used wherever a slug is checked. */
 export const OPENSEA_SLUG = /^[a-z0-9][a-z0-9_-]{0,59}$/;
 
-/** Additional Ethereum ERC-721s come only from the operator's reviewed deployment configuration. */
+/**
+ * The built-in collections, then the Ethereum ERC-721s the operator names in their own configuration. An
+ * entry for a contract that is built in is left out and the built-in details are used, so settings stored
+ * before a release built a collection in (Meebits, from 0.1.2) keep working.
+ */
 export function reviewedCollections(raw?: string): NewCollection[] {
   const result = [...builtIn];
   if (!raw?.trim()) return result;
+  const builtInAddresses = new Set(builtIn.map(pin => pin.address));
   const error = () => new Error("MARKET_REVIEWED_COLLECTIONS must contain distinct reviewed Ethereum ERC-721 addresses, names and OpenSea slugs.");
   let records: unknown;
   try { records = JSON.parse(raw); } catch { throw error(); }
@@ -37,6 +44,7 @@ export function reviewedCollections(raw?: string): NewCollection[] {
   const excluded = new Set([...SHARED_CONTRACTS, ...Object.keys(COMPROMISED_CONTRACTS), ...PINNED.map(pin => pin.address)]);
   for (const item of records) {
     const address = typeof item?.address === "string" ? item.address.toLowerCase() : "";
+    if (builtInAddresses.has(address)) continue;
     const { name, openseaSlug } = item ?? {};
     if (!/^0x[0-9a-f]{40}$/.test(address) || /^0x0{40}$/.test(address) || excluded.has(address) ||
         typeof name !== "string" || !name.trim() || name.length > 100 ||
@@ -48,10 +56,10 @@ export function reviewedCollections(raw?: string): NewCollection[] {
 }
 
 /**
- * Sepolia has no reviewed list of ours and no OpenSea: the operator names each test collection in
+ * Sepolia has no built-in list of ours and no OpenSea: the operator names each test collection in
  * their own settings (MARKET_REVIEWED_COLLECTIONS, the settings' `reviews`), with its address and a
  * name, and an empty OpenSea slug, because there is none to be had. The page path comes from the
- * name. Naming a collection is the operator's review of it, as an extra Ethereum review is: images
+ * name. Naming a collection is the operator's choice of it, as an extra Ethereum entry is: images
  * are fetched and served only for collections named here (rule 5).
  */
 export function namedTestCollections(raw: string | undefined, chainId: number): NewCollection[] {

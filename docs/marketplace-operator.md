@@ -59,11 +59,11 @@ On Vercel, sellers can return to **Pending listing transactions** in the same br
 
 ## Add a new collection
 
-Space Poggers and Bastard Gan Punks V2 are in the Ethereum starter list. The separate [THINKERS_ setup](marketplace-operator-ink.md) enables an Ink mainnet market. The Ethereum Meebits contract was excluded under the project's prior-exploit rule after its launch mint incident; from release 0.1.1 it is allowed, and it needs the operator's own review like any collection outside the reviewed list.
+Space Poggers and Bastard Gan Punks V2 are in the Ethereum starter list. The separate [THINKERS_ setup](marketplace-operator-ink.md) enables an Ink mainnet market. The Ethereum Meebits contract was excluded under the project's prior-exploit rule after its launch mint incident; it is allowed from release 0.1.1 and built in from release 0.1.2.
 
 ### Set up Ethereum trading on your domain
 
-On `/setup`, select **Ethereum mainnet**. If the collection is already in the reviewed list, select it and save the generated settings. For an address outside the list, open **Add an operator-reviewed Ethereum collection**. Independently verify the Ethereum ERC-721 contract, its security and transfer restrictions, its metadata and its OpenSea collection. Enter the contract address, display name and lowercase OpenSea slug, confirm your review and choose **Add to marketplace settings**.
+On `/setup`, select **Ethereum mainnet**. If the collection is built in, select it and save the generated settings. For any other ERC-721, give its contract address, display name and lowercase OpenSea slug in the builder and tick that you chose it. The template does not confirm which contract is a collection's own, or check it for you: check the contract, its transfer restrictions, its metadata and its OpenSea collection yourself.
 
 Copy the generated public settings, including `MARKET_COLLECTIONS` and `MARKET_REVIEWED_COLLECTIONS`, into your hosting dashboard and redeploy. Individual venue execution depends on a supported route and a successful buyer or seller simulation. You can complete trading setup independently of the provider’s indexing decision.
 
