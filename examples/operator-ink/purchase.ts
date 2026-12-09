@@ -1,10 +1,14 @@
 import { etherLogReader } from "../../apps/api/src/ether-logs.ts";
-import { addTip, compromisedIn, encodeFulfillment, seaportAbi } from "@hub/shared";
+import { addTip, encodeFulfillment } from "../../packages/shared/src/tip.ts";
+import { compromisedIn } from "../../packages/shared/src/compromised.ts";
+import { seaportAbi } from "../../packages/shared/src/seaport-abi.ts";
+import { fulfillmentToCartOrder } from "../../packages/shared/src/seaport-cart.ts";
+import { orderHash } from "../../packages/shared/src/seaport.ts";
 import {
   decodeFunctionData, encodeFunctionData, keccak256, padHex, parseAbi, toHex, zeroAddress, zeroHash,
   type Address, type Hex,
 } from "viem";
-import { thinkers } from "./config.ts";
+import { thinkers } from "./thinkers.ts";
 
 export const exchange = "0x0000000000000068f116a894984e2db1123eb395";
 export const conduitKey = "0x61159fefdfada89302ed55f8b9e89e2d67d8258712b3a3f89aa88525877f1d5e";
@@ -29,6 +33,7 @@ const transfer = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523
 const fulfilled = "0x9d9af8e38d66c62e2c12f0225249fd9d721c54b83f48d9352c97c6cacdcb6f31";
 const safeReceived = "0x3d0ce9bfc3ed7d6862dbb28b2dea94561fe714a1b4d019aa8af39730d1ad7c3d";
 const ownership = parseAbi(["function ownerOf(uint256) view returns (address)"]);
+const makerCounter = parseAbi(["function getCounter(address) view returns (uint256)"]);
 const reviewAbi = parseAbi(["function getConduit(bytes32) view returns(address,bool)", "function getChannelStatus(address,address) view returns(bool)"]);
 const word = (value: Hex) => padHex(value, { size: 32 }).toLowerCase();
 const wordInt = (value: bigint) => word(toHex(value));
@@ -92,7 +97,22 @@ export function checkInkCall(transaction: Call, input: PurchaseInput) {
     payouts.set(venueSafe, line.amount);
   }
   requireCheck([...payouts.values()].reduce((sum, value) => sum + value, 0n) === BigInt(transaction.value));
-  return { seller, payouts, start: p.startTime, end: p.endTime };
+  return { seller, payouts, start: p.startTime, end: p.endTime, parameters: p, method: decoded.functionName };
+}
+
+/** Bind the decoded basic order to the ask the visitor chose. The maker's counter
+ * is part of the signed hash but absent from the fill, so read it from the wallet. */
+export async function checkInkWalletPurchase(rpc: InkRpc, transaction: Call, input: PurchaseInput, calldataHash: Hex) {
+  requireCheck(keccak256(transaction.data) === calldataHash);
+  const { seller, parameters, method } = checkInkCall(transaction, input);
+  const order = fulfillmentToCartOrder({
+    chain: thinkers.chainId, to: exchange, value: input.maxValueWei, function: method, input_data: { parameters },
+  }, { chainId: thinkers.chainId, collection: thinkers.address, ...input });
+  const counter = await rpc<Hex>("eth_call", [{ to: exchange, data: encodeFunctionData({
+    abi: makerCounter, functionName: "getCounter", args: [seller],
+  }) }, "latest"]);
+  requireCheck(/^0x[\da-f]{64}$/i.test(counter) &&
+    orderHash({ ...order.advancedOrder.parameters, counter: BigInt(counter).toString() }) === input.orderHash);
 }
 
 async function verifyContracts(rpc: InkRpc, block: Hex, buyer: Address, seller: Address) {

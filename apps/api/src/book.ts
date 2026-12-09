@@ -1,3 +1,4 @@
+import { socketFull, visitorSocketTag } from "./socket-limit.ts";
 import { isTestnet, usesOrderBooks } from "../public/chains.js";
 import { advanceIndex, chainReader, type IndexState } from "./catalogue.ts";
 import { applyCatalogue, type Browse, type ItemSort, initCatalogue, readCatalogue, resetCatalogue, variableAskSql } from "./catalogue-store.ts";
@@ -38,6 +39,7 @@ import { collectionCapabilities, hasRowThumbnails, supportsPoolImpact } from "..
 import { fetchCollection, fetchCollectionNftsPage, fetchCollectionStats, fetchContractCollection, openseaChain } from "./sources/opensea.ts";
 import { normaliseTraits } from "./media/resolve.ts";
 import { isSellEstimate, type LoadedSource, loadSellEstimates, loadSources, SELL_SOURCE_VENUES, sellVenues, type SyncReport } from "./sync.ts";
+import { makerExposure, MAX_MAKER_ORDERS } from "./order-limits.ts";
 import { admissionHolders, applyHealthVerdicts, expireHubOrders, healthEvents, type HealthVerdict, hubOrderHealth, hubOrderHeld, hubOrderSnapshot, hubOrderState, initOrderHealth, nativeOrderHealth, publishHubOrder, reconcileHubOrders, suspendedBy, suspendedOrder } from "./order-health.ts";
 
 export interface BookIdent {
@@ -63,6 +65,7 @@ export interface ApplyResult {
   bookTs: number;
   /** Hub orders not written because the book already holds them, live or suspended. */
   held?: string[];
+  refused?: { id: string; reason: string }[];
   /** Hub orders refused for good: they reached a terminal state (cancelled, filled). */
   gone?: { id: string; reason: string }[];
 }
@@ -354,6 +357,7 @@ export class CollectionBook extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS orders_by_side ON orders (side, taker_sort);
       CREATE INDEX IF NOT EXISTS orders_by_expiry ON orders (expires_at) WHERE expires_at IS NOT NULL;
       CREATE INDEX IF NOT EXISTS orders_by_token ON orders (token_id, side, taker_sort);
+      CREATE INDEX IF NOT EXISTS native_orders_by_maker ON orders (maker, side, token_id) WHERE source = 'native';
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS latency (
         n    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1052,6 +1056,7 @@ export class CollectionBook extends DurableObject<Env> {
     const bookTs = Date.now();
     const bps = feeBps(this.env);
     const held: string[] = [];
+    const refused: { id: string; reason: string }[] = [];
     const gone: { id: string; reason: string }[] = [];
     // Events this apply did not carry out: they are not announced.
     const ignored = new Set<HubEvent>();
@@ -1092,6 +1097,19 @@ export class CollectionBook extends DurableObject<Env> {
             && !venueEnabled(this.env, event.order.source)) { ignored.add(event); continue; }
         if (reservedForAnotherWriter(event)) { ignored.add(event); continue; }
         if (event.type === "order.upsert" && event.order.source === "native") {
+          const order = event.order;
+          if (order.maker && !hubOrderState(this.sql, order.id)) {
+            const existing = makerExposure(this.sql, order.maker);
+            const duplicate = order.side === "ask" && makerExposure(this.sql, order.maker, "ask", order.tokenId ?? undefined).length > 0;
+            if (duplicate || existing.length >= MAX_MAKER_ORDERS) {
+              refused.push({ id: order.id, reason: duplicate
+                ? "Cancel your existing listing for this NFT before listing it again."
+                : `Cancel an existing order first. One maker can have up to ${MAX_MAKER_ORDERS} unexpired orders per collection.` });
+              this.sql.exec("DELETE FROM offer_token_sets WHERE id = ?", order.id);
+              ignored.add(event);
+              continue;
+            }
+          }
           const admittedAt = Number((event.order.payload as { admission?: { block?: string } } | undefined)?.admission?.block);
           const outcome = publishHubOrder(this.sql, event.order.id, event.order.expiresAt, Number.isSafeInteger(admittedAt) ? admittedAt : null);
           if (outcome === "held") { held.push(event.order.id); continue; }
@@ -1186,7 +1204,7 @@ export class CollectionBook extends DurableObject<Env> {
     // A cancel, a fill, a new cheaper listing, an admitted Hub listing or a new best offer can change what
     // the registry shows between syncs; it hears of it now, never keeping a price the book no longer holds.
     this.reportIfShownChanged();
-    return { seq, applied, bookTs, ...(held.length ? { held } : {}), ...(gone.length ? { gone } : {}) };
+    return { seq, applied, bookTs, ...(refused.length ? { refused } : {}), ...(held.length ? { held } : {}), ...(gone.length ? { gone } : {}) };
   }
 
   // ---------------------------------------------------------------- sync
@@ -2650,6 +2668,13 @@ export class CollectionBook extends DurableObject<Env> {
     const known = this.mediaRow(tokenId);
     if (known?.state === "ok") return "ok";
     if (known?.state === "miss" && Date.now() < known.at) return "miss";
+    // A public picture request may start a network fetch only for an NFT the book actually knows.
+    const exists = this.sql.exec(
+      `SELECT 1 WHERE EXISTS (SELECT 1 FROM catalogue WHERE id = ?1 AND active = 1)
+         OR EXISTS (SELECT 1 FROM orders WHERE token_id = ?1 AND side = 'ask' AND ${this.orderVenueSql()})
+         OR EXISTS (SELECT 1 FROM pool_tokens WHERE token_id = ?1 AND ${this.poolVenueSql()})`, tokenId,
+    ).toArray().length > 0;
+    if (!exists) return "miss";
     return this.once(tokenId, async () => {
       let image;
       try { image = await resolveTokenImageOrCopy(this.env, config, tokenId, !this.openSeaGone()); }
@@ -2698,7 +2723,9 @@ export class CollectionBook extends DurableObject<Env> {
           // Fall through to a token's image.
         }
       }
-      const tokenId = this.summary().floor?.tokenId ?? (config.standard === "punks" ? "0" : "1");
+      const tokenId = this.summary().floor?.tokenId ??
+        this.sql.exec<{ id: string }>("SELECT id FROM catalogue WHERE active = 1 ORDER BY k LIMIT 1").toArray()[0]?.id;
+      if (!tokenId) throw new Error("no logo or catalogued token image yet");
       if ((await this.ensureImage(tokenId)) !== "ok") throw new Error("no logo and no token image to stand in for it");
       const stand = await getFirst(this.env, [
         tokenImageKey(config.chainId, config.collection, tokenId, "thumb"),
@@ -2818,6 +2845,10 @@ export class CollectionBook extends DurableObject<Env> {
     return { listings, fills, ownBids };
   }
 
+  makerExposure(maker: string, side?: "ask" | "bid", tokenId?: string, after?: string) {
+    return makerExposure(this.sql, maker, side, tokenId, after);
+  }
+
   /** One maker's live Hub orders (signed here), listings and offers, newest first, with their stored orders. */
   async hubOrdersBy(maker: string, limit = 100): Promise<{ id: string; side: "ask" | "bid"; tokenId: string | null; priceWei: string; currency: string; expiresAt: number | null; payload: string | null }[]> {
     return this.sql.exec<{ id: string; side: "ask" | "bid"; token_id: string | null; price_wei: string; currency: string; expires_at: number | null; payload: string | null }>(
@@ -2935,6 +2966,9 @@ export class CollectionBook extends DurableObject<Env> {
     const collection = url.searchParams.get("collection");
     if (Number.isSafeInteger(chainId) && collection) this.rememberIdent({ chainId, collection });
 
+    const visitor = visitorSocketTag(request);
+    const full = socketFull(this.ctx, visitor);
+    if (full) return full;
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     // A socket the Worker opened for a caller without the site's pages' standing hears the book as it
@@ -2943,6 +2977,7 @@ export class CollectionBook extends DurableObject<Env> {
     // OpenSea is withheld whenever this book's own settings keep it private, including after a later change.
     const audience = request.headers.get(WITHHELD_SOCKET_HEADER);
     const tags = audience === "withheld" ? ["withheld", "outside"] : audience === "outside" ? ["outside"] : [];
+    tags.push(visitor);
     if (url.searchParams.get("view")==="catalogue") {
       this.ctx.acceptWebSocket(server, ["catalogue", ...tags]);
       server.send(JSON.stringify({type:"catalogue",version:this.meta("catalogueVersion") ?? "0"}));

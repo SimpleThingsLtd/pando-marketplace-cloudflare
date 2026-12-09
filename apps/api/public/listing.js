@@ -7,13 +7,15 @@
 // signed listing goes back to the Worker, which checks it before it goes on
 // the book. Nothing is listed or moved until the holder signs.
 
+import { walletFormContext } from "./page-context.js";
 import { shownCurrency, siteChain } from "./chains.js";
 import { onSiteChain } from "./chains.js";
-import { discardSent, followSent, loadSent, pageStorage, refreshSent, sendTracked, sentMarkup, trackSentHash } from "./sent.js";
+const { discardSent, followSent, loadSent, pageStorage, refreshSent, sendTracked, sentMarkup, trackSentHash } = /** @type {typeof import("./sent.js")} */
+  (await import(`./sent.js${new URL(import.meta.url).search}`));
 import { pinned, walletProvider } from "./wallet-provider.js";
-const { checkListingPlan, withDomainType } = await import(`./listing-review.js${new URL(import.meta.url).search}`);
+const { checkListingPlan, withDomainType, CONDUIT, marketWarning, showEditedPrice } = await import(`./listing-review.js${new URL(import.meta.url).search}`);
 export { withDomainType };
-const { pandoCopy } = await import(`./render.js${new URL(import.meta.url).search}`);
+const { pandoCopy, listingReviewNote } = await import(`./render.js${new URL(import.meta.url).search}`);
 
 const UINT = /^\d{1,78}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -44,6 +46,15 @@ export function creatorLine(wei, recipient, currency) {
   return `<dt>Creator royalty</dt><dd>−${esc(formatEth(wei))} ${esc(shownCurrency(currency))}<span class="royalty-to">to ${esc(recipient)}</span></dd>`;
 }
 
+/** Some fees return to the selling wallet, for instance when the holder is the creator. */
+export function sellerTotal(amounts, currency) {
+  const total = BigInt(amounts.walletProceedsWei ?? amounts.sellerWei);
+  const returned = total - BigInt(amounts.sellerWei);
+  const unit = esc(shownCurrency(currency));
+  const credit = returned > 0n ? `<dt>Fees paid to your wallet</dt><dd>+${formatEth(returned)} ${unit}</dd>` : "";
+  return `${credit}<dt class="total">You receive</dt><dd class="total">${formatEth(total)} ${unit}</dd>`;
+}
+
 /** The markup for each step. `state` is a ListingFlow. */
 export function listingMarkup(state) {
   if (!state.account) return `<p class="note list-connect">Hold this NFT? <button class="link-button" type="button" data-list-action="connect">Connect your wallet</button> to list it for sale.</p>`;
@@ -62,18 +73,20 @@ export function listingMarkup(state) {
     return `${head}<p class="list-done" role="status">Listed at <b>${esc(formatEth(signed.amounts.priceWei))} ${shownCurrency("ETH")}</b>. It is on this collection's book now, for anyone to buy until ${esc(new Date(signed.amounts.expiration * 1000).toUTCString())}.</p><p class="note">To cancel it before then, use Cancel under Your listing. That sends ${esc(signed.exchange)}'s own cancel from your wallet.</p>`;
   }
   const busy = ["preparing", "approving", "signing", "submitting"].includes(state.phase);
-  const a = state.prepared?.amounts;
+  if (state.ordersBlocked && !state.sent) return head + `<p class="note">${esc(state.ordersBlocked)}</p>`;
+  const a = state.dirty ? null : state.prepared?.amounts;
   const feeTo = a?.feeWei !== "0" && ADDRESS.test(a?.feeRecipient ?? "") ? `<span class="royalty-to">to ${esc(a.feeRecipient)}</span>` : "";
   const seller = a ? `<dt class="total">You receive</dt><dd class="total">${esc(formatEth(a.sellerWei))} ${shownCurrency("ETH")}${state.feePolicy ? `<span class="royalty-to">to ${esc(state.owner)}</span>` : ""}</dd>` : "";
-  const breakdown = a ? `<dl class="list-amounts"><dt>Price</dt><dd>${esc(formatEth(a.priceWei))} ${shownCurrency("ETH")}</dd>${seller}<dt>${pandoCopy("Hub fee")} (${esc(a.feeBps / 100)}%)</dt><dd>−${esc(formatEth(a.feeWei))} ${shownCurrency("ETH")}${feeTo}</dd>${creatorLine(a.royaltyWei, a.royaltyRecipient, "ETH")}</dl><p class="note">Expires ${esc(new Date(a.expiration * 1000).toUTCString())}. Settles through ${esc(state.prepared.exchange)}, an existing exchange contract that this site did not write. The buyer pays the price; gas for the approval, if one is needed, is extra.${a.royaltyWei !== "0" ? " The creator royalty is what this collection's contract reports for this NFT at this price, paid by the exchange in the same sale." : ""}</p>` : "";
+  const breakdown = a ? `<dl data-reviewed-terms class="list-amounts"><dt>Price</dt><dd>${esc(formatEth(a.priceWei))} ${shownCurrency("ETH")}</dd>${seller}<dt>${pandoCopy("Hub fee")} (${esc(a.feeBps / 100)}%)</dt><dd>−${esc(formatEth(a.feeWei))} ${shownCurrency("ETH")}${feeTo}</dd>${creatorLine(a.royaltyWei, a.royaltyRecipient, "ETH")}</dl><p data-reviewed-terms class="note">Expires ${esc(new Date(a.expiration * 1000).toUTCString())}. Settles through ${esc(state.prepared.exchange)}, an existing exchange contract that this site did not write. The buyer pays the price; gas for the approval, if one is needed, is extra.${a.royaltyWei !== "0" ? " The creator royalty is what this collection's contract reports for this NFT at this price, paid by the exchange in the same sale." : ""}</p>` : "";
   // Before the review the button sits on the form's own line; after it, the next wallet step sits under the amounts.
   const inline = !state.sent && (!state.prepared || state.dirty);
   let action = "";
   if (state.sent) action = sentMarkup(state.sent, "list");
   else if (inline) action = "";
-  else if (!state.prepared.walletEnabled) action = `<p class="note">Listing from a wallet is switched off on this site.</p>`;
-  else if (state.prepared.approval) action = `<button class="btn primary" type="button" data-list-action="approve"${busy ? " disabled" : ""}>${state.phase === "approving" ? "Waiting for the approval…" : "1. Approve in wallet"}</button><p class="note">${esc(state.prepared.approval.label)}. One transaction; you pay its gas.</p>`;
-  else action = `<button class="btn primary" type="button" data-list-action="sign"${busy ? " disabled" : ""}>${state.phase === "signing" ? "Sign in your wallet…" : state.phase === "submitting" ? "Listing…" : "Sign listing in wallet"}</button><p class="note">A signature, not a transaction: no gas, and nothing moves until someone buys.</p>`;
+  else if (!state.prepared.walletEnabled) action = `<button type="button" class="btn" data-list-action="prepare" hidden>Review again</button><p data-reviewed-terms class="note">Listing from a wallet is switched off on this site.</p>`;
+  else if (state.priceWarning && !state.priceAccepted) action = `<p data-reviewed-terms class="note" role="alert">${esc(state.priceWarning)}</p><button class="btn" type="button" data-list-action="confirm-price">Keep this listing price</button>`;
+  else if (state.prepared.approval) action = `<button class="btn primary" type="button" data-list-action="approve"${busy ? " disabled" : ""}>${state.phase === "approving" ? "Waiting for the approval…" : "1. Approve in wallet"}</button><p data-reviewed-terms class="note">OpenSea's conduit ${CONDUIT} can transfer NFTs in this collection for signed orders, including any you signed on OpenSea. One transaction; you pay its gas.</p>`;
+  else action = `<button class="btn primary" type="button" data-list-action="sign"${busy ? " disabled" : ""}>${state.phase === "signing" ? "Sign in your wallet…" : state.phase === "submitting" ? "Listing…" : "Sign listing in wallet"}</button><p data-reviewed-terms class="note">A signature, not a transaction: no gas, and nothing moves until someone buys.</p>`;
   const go = inline ? `<button class="btn" type="button" data-list-action="prepare"${busy ? " disabled" : ""}>${state.phase === "preparing" ? "Checking…" : "Review listing"}</button>` : "";
   const hint = inline && !a ? '<p class="note">Signing a listing costs no gas. The first in a collection may need a one-time approval.</p>' : "";
   return `${head}<div class="list-form list-inline"><label class="list-price"><span class="vh">Price in ${shownCurrency("ETH")}</span><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-list-price value="${esc(state.priceText)}" placeholder="Price"${busy ? " disabled" : ""}><span class="unit" aria-hidden="true">${shownCurrency("ETH")}</span></label><label class="list-days"><span class="vh">Listed for</span><select data-list-days${busy ? " disabled" : ""}>${[1, 7, 30].map((d) => `<option value="${d}"${state.days === d ? " selected" : ""}>${d} ${d === 1 ? "day" : "days"}</option>`).join("")}</select></label>${go}</div>${hint}${breakdown}${action ? `<div class="bar">${action}</div>` : ""}<p class="purchase-status" role="status" aria-live="polite">${esc(pandoCopy(state.notice))}</p>`;
@@ -97,29 +110,48 @@ export class ListingFlow {
     this.phase = "idle";
     this.priceText = "";
     this.days = 7;
+    this.inputVersion = 0;
+    this.priceAccepted = false;
     this.prepared = null;
     this.dirty = false;
     this.notice = "";
   }
   changed() { this.onChange(this); }
   setAccount(account) {
-    this.account = ADDRESS.test(account ?? "") ? account.toLowerCase() : null;
+    const next = ADDRESS.test(account ?? "") ? account.toLowerCase() : null;
+    if (this.account !== next) { this.inputVersion++; this.prepared = null; this.priceAccepted = false; }
+    this.account = next;
     this.changed();
   }
   setInput(priceText, days) {
-    if (priceText !== this.priceText || days !== this.days) this.dirty = Boolean(this.prepared);
+    if (priceText !== this.priceText || days !== this.days) {
+      this.inputVersion++;
+      this.dirty = Boolean(this.prepared);
+      this.priceAccepted = false;
+      if (this.dirty) this.notice = "Listing details changed. Review again.";
+    }
     this.priceText = priceText;
     this.days = days;
   }
   checkPlan(plan) {
-    if (!this.feePolicy) return;
+
     // The site's own chain only: a form for another chain's collection reviews nothing.
     const collection = new RegExp(`^/v1/collections/${siteChain()}/(0x[0-9a-f]{40})$`, "i").exec(this.base)?.[1];
     if (!collection || this.owner !== this.account) throw new Error("Review the listing with the wallet that holds this NFT.");
     checkListingPlan(plan, { collection, seller: this.owner, tokenId: this.tokenId,
       priceWei: parseEth(this.priceText), durationSeconds: this.days * 86400 }, this.feePolicy);
   }
+  get priceWarning() { return marketWarning(this.prepared?.amounts, "ask", value => formatEth(value) + " " + shownCurrency("ETH")); }
+  confirmPrice() { if (this.phase === "idle" && !this.dirty && this.priceWarning) { this.priceAccepted = true; this.changed(); } }
+  checkReviewed(p) {
+    if (this.ordersBlocked || this.prepared !== p || this.dirty || !p.walletEnabled || this.priceWarning && !this.priceAccepted)
+      throw new Error(this.ordersBlocked || "Review the current listing details before opening your wallet.");
+    this.checkPlan(p);
+  }
   async prepare() {
+    if (this.ordersBlocked || this.phase !== "idle") return;
+    const version = this.inputVersion;
+    this.priceAccepted = false;
     const priceWei = parseEth(this.priceText);
     if (!priceWei) { this.notice = `Enter a price in ${shownCurrency("ETH")} above zero.`; return this.changed(); }
     this.phase = "preparing";
@@ -127,6 +159,7 @@ export class ListingFlow {
     this.changed();
     try {
       const plan = await this.post(`${this.base}/listings/prepare`, { seller: this.account, tokenId: this.tokenId, priceWei, durationSeconds: this.days * 86_400 });
+      if (version !== this.inputVersion) throw new Error("Listing details changed. Review again.");
       this.checkPlan(plan);
       this.prepared = plan;
       this.dirty = false;
@@ -138,7 +171,7 @@ export class ListingFlow {
   async approve() {
     const p = this.prepared;
     const tx = p?.approval;
-    if (!tx || !this.provider || refreshSent(this)) return;
+    if (!tx || !this.provider || this.phase !== "idle" || refreshSent(this)) return;
     const wallet = pinned(this.provider);
     // The sender is the account this operation started on, never the connection when the hash arrives.
     const from = wallet.account ?? this.account;
@@ -146,8 +179,9 @@ export class ListingFlow {
     this.notice = "Confirm the approval in your wallet.";
     this.changed();
     try {
+      this.checkReviewed(p);
       await this.checkWallet(wallet);
-      this.checkPlan(p);
+      this.checkReviewed(p);
       const { outcome } = await sendTracked(this, wallet, { from, kind: "approval", what: "approval", tx: { ...tx, value: "0x0" } });
       this.phase = "idle";
       if (outcome === "confirmed") return await this.prepare();
@@ -172,14 +206,15 @@ export class ListingFlow {
   }
   async sign() {
     const p = this.prepared;
-    if (!p?.typedData || !this.provider) return;
+    if (!p?.typedData || !this.provider || this.phase !== "idle" || refreshSent(this)) return;
     const wallet = pinned(this.provider);
     this.phase = "signing";
     this.notice = "Sign the listing in your wallet.";
     this.changed();
     try {
+      this.checkReviewed(p);
       await this.checkWallet(wallet);
-      this.checkPlan(p);
+      this.checkReviewed(p);
       const signature = await wallet.request({ method: "eth_signTypedData_v4", params: [this.account, JSON.stringify(withDomainType(p.typedData))] });
       if (!/^0x[0-9a-fA-F]{128,130}$/.test(signature ?? "")) throw new Error("The wallet returned an unexpected signature. Nothing was listed.");
       this.phase = "submitting";
@@ -219,9 +254,10 @@ async function postJson(url, body) {
 export function mountListing(host, { document: doc = document, window: win = window } = {}) {
   if (!host || host.dataset.mounted === "1") return null;
   const { listBase: base, listToken: tokenId, listOwner: owner } = host.dataset;
-  if (!base || !UINT.test(tokenId ?? "") || !ADDRESS.test(owner ?? "")) return null;
+  const context = walletFormContext(doc, base);
+  if (!context || !UINT.test(tokenId ?? "") || !ADDRESS.test(owner ?? "")) return null;
   host.dataset.mounted = "1";
-  const feePolicy = doc.body?.dataset?.operatorMarket !== undefined ? doc.querySelector("[data-fee-bps]")?.dataset ?? {} : null;
+  const { feePolicy } = context;
   const flow = new ListingFlow({
     base, tokenId, owner, feePolicy, provider: walletProvider(win), post: postJson, storage: (() => { try { return win.sessionStorage ?? pageStorage; } catch { return pageStorage; } })(),
     onChange: (state) => {
@@ -230,11 +266,18 @@ export function mountListing(host, { document: doc = document, window: win = win
       if (state.phase === "listed" && !state.announced) { state.announced = true; win.dispatchEvent(new CustomEvent("hub:orders", { detail: { owner: flow.owner, tokenId } })); }
     },
   });
+  flow.ordersBlocked = "Checking your existing listings…";
   flow.priceText = host.dataset.initialPrice ?? "";
   flow.setAccount(doc.documentElement.dataset.wallet || null);
   if (flow.sent && flow.account) void flow.resume();
   // The holder's own Hub listings of this NFT, and their cancel (cancel.js).
-  void import(`./cancel.js${new URL(import.meta.url).search}`).then(({ addYourOrders }) => addYourOrders(host, "ask", tokenId, { document: doc, window: win })).catch(() => {});
+  void import(`./cancel.js${new URL(import.meta.url).search}`).then(({ addYourOrders }) => addYourOrders(host, "ask", tokenId, { document: doc, window: win,
+    onOrdersRead: state => {
+      if (state.account !== flow.account) return;
+      flow.ordersBlocked = state.readFailed ? "Your listings could not be checked. Retry below."
+        : state.orders.length ? listingReviewNote(state.orders) : "";
+      flow.changed();
+    } })).catch(() => { flow.ordersBlocked = "Reload to check your existing listings."; flow.changed(); });
   const onOrders = (event) => {
     if (!host.isConnected) return win.removeEventListener("hub:orders", onOrders);
     // After a cancel, offer the form again rather than "Listed".
@@ -244,12 +287,13 @@ export function mountListing(host, { document: doc = document, window: win = win
   // A held approval is followed again whenever the connection changes (sent.js).
   const onWallet = (event) => {
     if (!host.isConnected) return win.removeEventListener("hub:wallet", onWallet);
+    if (flow.account !== event.detail?.account?.toLowerCase()) flow.ordersBlocked = "Checking your existing listings…";
     flow.setAccount(event.detail?.account ?? null);
     if (flow.sent && flow.account) void flow.resume();
   };
   win.addEventListener("hub:wallet", onWallet);
   const read = () => flow.setInput(host.querySelector("[data-list-price]")?.value ?? flow.priceText, Number(host.querySelector("[data-list-days]")?.value ?? flow.days));
-  host.addEventListener("input", read);
+  host.addEventListener("input", () => { read(); showEditedPrice(host, "list", flow); });
   // Redrawing on the price box's change event would replace the button being
   // clicked as the box loses focus; only the expiry choice redraws.
   host.addEventListener("change", (event) => { read(); if (event.target instanceof HTMLSelectElement) flow.changed(); });
@@ -259,6 +303,7 @@ export function mountListing(host, { document: doc = document, window: win = win
     read();
     if (action === "connect") doc.getElementById("wallet-button")?.click();
     else if (action === "prepare") void flow.prepare();
+    else if (action === "confirm-price") flow.confirmPrice();
     else if (action === "approve") void flow.approve();
     else if (action === "sign") void flow.sign();
     else if (action === "track") void flow.resume();

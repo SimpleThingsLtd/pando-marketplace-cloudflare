@@ -7,12 +7,13 @@ import { settingsFromVariables, SettingsError, VENUES, type SettingVariables } f
 import { ethereumRpcUrl, requiredOpenSeaKey } from "../operator-setup/configuration.ts";
 import type { Env, OperatorMarket } from "../../apps/api/src/env.ts";
 
-type RuntimeBindings = Pick<Env, "BOOK" | "REGISTRY" | "ASSETS" | "MEDIA" | "IMAGES" | "CHAIN_READS" | "WALLET_READS" | "CF_VERSION">;
-export type OperatorBindings = RuntimeBindings & MarketChainSettings & SettingVariables & Partial<Pick<Env, "OPENSEA_API_KEY" | "RPC_URL" | "READ_RPC_URL">> & {
+type RuntimeBindings = Pick<Env, "BOOK" | "REGISTRY" | "ASSETS" | "MEDIA" | "IMAGES" | "CHAIN_READS" | "MEDIA_READS" | "WALLET_READS" | "CF_VERSION">;
+export type OperatorBindings = RuntimeBindings & MarketChainSettings & SettingVariables & Partial<Pick<Env, "OPENSEA_API_KEY" | "RPC_URL" | "READ_RPC_URL" | "SUSPEND_PAST_FEE_LISTINGS">> & {
   SETTINGS?: DurableObjectNamespace<import("./settings-store.ts").OperatorSettingsStorage>;
   INK_PURCHASE_RPC_URL?: string;
   INK_RPC_URL?: string;
   MARKET_ADMIN_TOKEN?: string;
+  PANDO_DATA_PAYMENT_POLICY?: string;
 };
 
 const validAddress = (value: string) => /^0x[0-9a-f]{40}$/.test(value) && !/^0x0{40}$/.test(value)
@@ -79,6 +80,7 @@ export function operatorConfig(bindings: OperatorBindings, allowMissingOpenSeaKe
     throw new OperatorSettingError("MARKET_VENUES", "OpenSea and NFTX V2 are not on the Sepolia test network. A Sepolia marketplace shows its own listings and offers, and NFTX V4's test pools.");
   }
   const rpcUrl = ethereumRpcUrl(bindings.RPC_URL);
+  const readRpcUrl = ethereumRpcUrl(bindings.READ_RPC_URL, "READ_RPC_URL");
   const openSeaKey = !venues.includes("opensea") ? undefined : allowMissingOpenSeaKey
     ? (typeof bindings.OPENSEA_API_KEY === "string" ? bindings.OPENSEA_API_KEY.trim() : undefined)
     : requiredOpenSeaKey(bindings.OPENSEA_API_KEY);
@@ -88,17 +90,17 @@ export function operatorConfig(bindings: OperatorBindings, allowMissingOpenSeaKe
     registryName: keccak256(toHex(identities + (venues.length === VENUES.length ? "" : "|" + venues.join(",")))),
     pins, addresses, feeRecipient: recipient, feeBps: Number(bindings.FEE_BPS), siteName, theme, venues, design, chainId, shareOpenSeaData, openSeaComparisons,
   };
-  return { operatorMarket, openSeaKey, rpcUrl };
+  return { operatorMarket, openSeaKey, rpcUrl, readRpcUrl };
 }
 
 export function operatorEnv(bindings: OperatorBindings, allowMissingOpenSeaKey = false): Env & { operatorMarket: OperatorMarket } {
-  const { operatorMarket, openSeaKey, rpcUrl } = operatorConfig(bindings, allowMissingOpenSeaKey);
+  const { operatorMarket, openSeaKey, rpcUrl, readRpcUrl } = operatorConfig(bindings, allowMissingOpenSeaKey);
   // Deliberately select each binding. Dashboard or build settings for a different
   // Worker cannot enable its debug gates, commercial API, upstream host or listener.
   return {
     BOOK: bindings.BOOK, REGISTRY: bindings.REGISTRY, MEDIA: bindings.MEDIA, ASSETS: bindings.ASSETS,
-    IMAGES: bindings.IMAGES, CHAIN_READS: bindings.CHAIN_READS, WALLET_READS: bindings.WALLET_READS, CF_VERSION: bindings.CF_VERSION,
-    operatorMarket,
+    IMAGES: bindings.IMAGES, CHAIN_READS: bindings.CHAIN_READS, MEDIA_READS: bindings.MEDIA_READS, WALLET_READS: bindings.WALLET_READS, CF_VERSION: bindings.CF_VERSION,
+    operatorMarket, SUSPEND_PAST_FEE_LISTINGS: bindings.SUSPEND_PAST_FEE_LISTINGS,
     FEE_BPS: String(operatorMarket.feeBps), FEE_RECIPIENT: operatorMarket.feeRecipient, NFTX_FEE_BPS: "0",
     LISTING_WALLET_ENABLED: "true", ROYALTIES_ENABLED: "true", FORCE_TESTING: "false",
     DEFAULT_COLLECTION: operatorMarket.pins[0]!.address, DEFAULT_OPENSEA_SLUG: operatorMarket.pins[0]!.openseaSlug ?? "",
@@ -108,7 +110,7 @@ export function operatorEnv(bindings: OperatorBindings, allowMissingOpenSeaKey =
     // Empty on a chain NFTX does not serve, so health reports no NFTX and nothing can address it.
     NFTX_API_BASE: chainHasVenue(operatorMarket.chainId, "nftx-v4") ? "https://nftx-v4-api-production.up.railway.app" : "",
     IPFS_GATEWAYS: "https://ipfs.io/ipfs/,https://dweb.link/ipfs/", MEDIA_EPOCH: "1",
-    READ_RPC_URL: bindings.READ_RPC_URL, RPC_URL: rpcUrl,
+    READ_RPC_URL: readRpcUrl, RPC_URL: rpcUrl,
   };
 }
 

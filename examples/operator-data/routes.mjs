@@ -2,6 +2,9 @@ import { authoritativeNoCharge, individualPageKey, individualPagePosition, indiv
   relaySnapshotAccess, snapshotAccessAt, snapshotAccessCapability } from './snapshot-access.mjs';
 import { inventoryCapability, inventoryKind, inventoryPage, inventoryPosition, tokenId as validTokenId } from './vault-inventory.mjs';
 import { adminTokenRequirement, checkAdminToken, usableAdminToken } from '../operator-setup/admin-token.ts';
+import { paymentTypedData, readSignedPayment, withinPaymentPolicy } from '../../apps/api/public/operator-payment.js';
+import { createPublicClient, http, verifyTypedData } from 'viem';
+import { base, baseSepolia } from 'viem/chains';
 
 // Both hosts supply their own secret, selected collections and durable snapshot store.
 const addressPattern = /^0x[0-9a-f]{40}$/i;
@@ -274,16 +277,63 @@ function publicData(snapshot) {
   return data;
 }
 
-function operatorPage(origin, collections, enabled, network, selected, marketplace) {
+function configuredPayment(origin, value) {
+  try {
+    const pin = typeof value === 'string' ? JSON.parse(value) : value;
+    if (pin?.origin === origin && ['eip155:8453', 'eip155:84532'].includes(pin.network) &&
+        addressPattern.test(pin.payTo) && pin.payTo.toLowerCase() !== zeroAddress &&
+        typeof pin.maxAmount === 'string' && /^[1-9]\d{0,17}$/.test(pin.maxAmount)) {
+      return { origin, network: pin.network, payTo: pin.payTo.toLowerCase(), maxAmount: pin.maxAmount };
+    }
+  } catch { /* A missing or malformed policy disables payment reviews. */ }
+  return null;
+}
+
+// Recovery may replay an exact header previously released for this resource. A
+// signature saved in the tab alone has not yet passed the relay's spending policy.
+async function checkSignedPayment(header, endpoint, policy, forwarded, activation, fetchPaymentChain) {
+  const invalid = () => json({ code: 'invalid_authorization', error: 'The signed USDC authorization does not match this request.' }, 400);
+  let payment;
+  try { payment = readSignedPayment(header, endpoint); } catch { return invalid(); }
+  if (forwarded) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const deadline = Number(payment.authorization.validBefore);
+  if (deadline > now + payment.terms.maxTimeoutSeconds + 30) return invalid();
+  if (withinPaymentPolicy(payment, policy)) return null;
+  // Earlier operators kept no activation-attempt marker. Release an untracked
+  // signature outside policy only once its actual EIP-3009 deadline has passed
+  // on the finalized payment chain. Neither RPC read includes the authorization.
+  if (activation && deadline <= now) {
+    try {
+      if (!await verifyTypedData({ ...paymentTypedData(payment.network, payment.authorization),
+        address: payment.authorization.from, signature: payment.signature })) return invalid();
+    } catch { return invalid(); }
+    const chain = payment.network.chain === base.id ? base : baseSepolia;
+    const rpc = createPublicClient({ chain, transport: http(undefined, { fetchFn: fetchPaymentChain,
+      fetchOptions: { redirect: 'error' }, retryCount: 0, timeout: 5000 }) });
+    try {
+      if (await rpc.getChainId() === chain.id) {
+        const block = await rpc.getBlock({ blockTag: 'finalized' });
+        if (block.number !== null && hashPattern.test(block.hash) && block.timestamp >= BigInt(deadline)) return null;
+      }
+    } catch { /* The signature stays here if finality cannot be checked. */ }
+  }
+  return json({ code: 'payment_policy', error: 'This authorization differs from the current payment policy and was not forwarded. Check the paying wallet and your hosting dashboard.' +
+    (activation ? ' An older activation receipt can be recovered once the payment chain has finalized its signed deadline.' : '') }, 409);
+}
+
+function operatorPage(origin, collections, enabled, network, selected, marketplace, policy) {
   const setup = network.id === 1 ? '<p><a href="/setup' + (selected ? '?collection=' + selected : '') + '">Review trading setup for your marketplace</a></p>' : '';
   if (!origin || !enabled) return page('Indexed collection data', '<p>Set PANDO_DATA_ORIGIN and MARKET_ADMIN_TOKEN in your hosting dashboard to request or track provider indexing.</p>' + setup, marketplace);
   const options = collections.filter(a => addressPattern.test(a)).map(a => `<option value="${a}"></option>`).join('');
   const first = selected === null ? collections.find(a => addressPattern.test(a)) ?? '' : selected;
+  const limits = policy ? ` data-pay-network="${policy.network}" data-pay-to="${policy.payTo}" data-max-amount="${policy.maxAmount}"` : '';
   // URL.origin is canonical and cannot contain quote characters in its host.
   return page('Import collection data', `<p>Check provider indexing, request a free collection review or import finalized data. Your marketplace has a separate trading review.</p>
-<section id="operator-console" data-origin="${origin}" data-chain-id="${network.id}"><label for="token">Marketplace admin token</label><input type="password" id="token" autocomplete="off">
+<section id="operator-console" data-origin="${origin}"${limits} data-chain-id="${network.id}"><label for="token">Marketplace admin token</label><input type="password" id="token" autocomplete="off">
 <label for="collection">${network.name} collection address</label><input id="collection" value="${first}" list="collections" spellcheck="false" autocomplete="off"><datalist id="collections">${options}</datalist>
-<div class="actions"><button id="check">Check collection</button></div>
+<div class="actions"><button id="check">Check collection</button><button type="button" id="wallet-button" aria-controls="wallet-menu">Connect paying wallet</button></div>
+<div id="wallet-menu" hidden></div>${limits ? '' : '<p>To pay for data, set PANDO_DATA_PAYMENT_POLICY in your hosting dashboard with the provider’s agreed payment address, network and maximum amount.</p>'}
 <p><a id="tracking" hidden>Bookmark this collection’s indexing status</a></p><p id="index-progress" role="status" hidden></p>
 <p><a id="setup-link" href="/setup${first ? '?collection=' + first : ''}"${network.id === 1 ? '' : ' hidden'}>Review trading setup for your marketplace</a></p>
 <p id="storage-notice"></p>
@@ -294,8 +344,8 @@ function operatorPage(origin, collections, enabled, network, selected, marketpla
 <p id="snapshot-state" role="status" aria-live="polite" hidden></p><div class="actions"><button id="snapshot-import" hidden>Import remaining prepaid pages</button><button id="snapshot-pause" hidden>Pause after this page</button></div></section>
 <section id="recovery" hidden><h2>Recover purchases</h2><p>Enter your marketplace admin token above. Choose a signed request to send it or a paid page to publish it.</p><fieldset id="purchases" aria-label="Purchases awaiting recovery"></fieldset></section>
 <section id="review" hidden><h2>Review data payment</h2><dl id="terms"></dl>
-<label for="wallet">Paying wallet</label><select id="wallet"></select><div class="actions"><button id="pay-publish" hidden>Pay and publish this page</button><button id="pay">Authorize payment</button></div></section>
-<p><a id="published" hidden>View published collection data</a></p><script type="module" src="/operator-payment.js"></script>`, marketplace);
+<div class="actions"><button id="pay-publish" hidden>Pay and publish this page</button><button id="pay">Authorize payment</button></div></section>
+<p><a id="published" hidden>View published collection data</a></p><script type="module" src="/wallet.js"></script><script type="module" src="/operator-payment.js"></script>`, marketplace);
 }
 
 function publicSnapshot(address, numbers, views, network, marketplace) {
@@ -384,7 +434,8 @@ function storageForChain(backend, chainId) {
   };
 }
 
-export async function operatorData(request, { origin, adminToken, adminAttempts, collections, chainId = 1, storefront, fetchProvider = fetch, ...backend }) {
+export async function operatorData(request, { origin, adminToken, adminAttempts, collections, paymentPolicy = '', chainId = 1, storefront,
+  fetchProvider = fetch, fetchPaymentChain = fetch, ...backend }) {
   const url = new URL(request.url);
   const network = dataNetworks.get(chainId);
   if (!network) return json({ error: 'Unknown collection network.' }, 404);
@@ -396,6 +447,7 @@ export async function operatorData(request, { origin, adminToken, adminAttempts,
     path = scoped[1] + '/' + scoped[3] + path.slice(scoped[0].length);
   }
   const provider = providerOrigin(origin);
+  const policy = configuredPayment(provider, paymentPolicy);
   const marketplace = address => !address ? '/' : chainId === 57073 ? '/c/thinkers_' :
     storefront === 'cloudflare' ? '/c/' + address : '/?collection=' + address;
   if (path === '/operator/data' && request.method === 'GET') {
@@ -404,7 +456,7 @@ export async function operatorData(request, { origin, adminToken, adminAttempts,
     if (selected !== null && (!addressPattern.test(selected) || selected === zeroAddress || url.searchParams.getAll('collection').length !== 1)) {
       return json({ error: 'Use one valid collection address. Open /operator/data to enter it manually.' }, 400);
     }
-    return operatorPage(provider, collections, Boolean(adminToken), network, selected, marketplace(collections.includes(selected) ? selected : null));
+    return operatorPage(provider, collections, Boolean(adminToken), network, selected, marketplace(collections.includes(selected) ? selected : null), policy);
   }
 
   const publicRoute = /^\/(v1\/market-data|operator\/data\/view)\/(0x[\da-fA-F]{40})$/.exec(path);
@@ -564,7 +616,7 @@ export async function operatorData(request, { origin, adminToken, adminAttempts,
   }
   if (mode !== null) {
     return relaySnapshotAccess({
-      mode, head, cursor, number, address, kind, chainId, provider, collectionUrl, signature, storage,
+      mode, head, cursor, number, address, kind, chainId, provider, policy, collectionUrl, signature, storage,
       store: snapshotStore(storage, address, kind, chainId), fetchProvider, capabilities, fingerprint, limitedJson, conflict, json,
       preparePage(body, position, vaults) {
         const snapshot = pageOf(body, address, kind, chainId, null, position, true, vaults);
@@ -707,12 +759,25 @@ export async function operatorData(request, { origin, adminToken, adminAttempts,
   if (refresh !== null) query.set('refresh', String(refresh));
   const endpoint = collectionUrl + '/' + action + (query.size ? '?' + query : '');
   const upstreamHeaders = { Accept: 'application/json' };
-  if (signature) {
-    upstreamHeaders['Payment-Signature'] = signature;
-  }
   const resultHeaders = {};
   let release, markedPending = false, clearPending = false;
   try {
+    if (signature) {
+      const activation = action === 'activate';
+      const activationKey = activation && 'attempts/' + await fingerprint([endpoint, signature]);
+      let prior = legacyPayment?.retry;
+      if (activationKey) {
+        // Onboarding also works before the optional snapshot store is connected.
+        try { prior = await storage.read(address, 'activation', activationKey); } catch { /* Treat as first use. */ }
+      }
+      const refused = await checkSignedPayment(signature, endpoint, policy, Boolean(prior), activation, fetchPaymentChain);
+      if (refused) return refused;
+      if (activationKey && !prior) {
+        try { await storage.write(address, 'activation', activationKey, { forwarded: true }, null); }
+        catch { /* Stateless onboarding still checked the currently configured policy. */ }
+      }
+      upstreamHeaders['Payment-Signature'] = signature;
+    }
     if (legacyPayment) {
       const { providerKey, attempt, retry, review, pendingKey, samePosition, duplicatePayment, useAccess } = legacyPayment;
       release = await leaseDatasetPayment(storage, address, kind, providerKey, 'individual');

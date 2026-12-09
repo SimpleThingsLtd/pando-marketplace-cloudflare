@@ -1,3 +1,5 @@
+import { secureHttp } from "./transport.ts";
+import { attemptKey } from "./attempt-key.ts";
 import { reviewedCollectionsPhrase } from "./chain.ts";
 import { testnetFacts, usesOrderBooks } from "../public/chains.js";
 import { ITEM_SORTS } from "./catalogue-store.ts";
@@ -25,12 +27,13 @@ import { z } from "zod";
 import { collectionCapabilities, hasRowThumbnails, supportsPoolImpact } from "../public/capabilities.js";
 import { emptyFilter, filterFromParams, ownerAddress } from "../public/filter.js";
 import { type CollectionRecord, syncConfigOf } from "./collections.ts";
-import { bookFor, collectionKey, type Env, feeBps, feeRecipient, poolVenue, publicMessage, registryFor, siteChainId, venueEnabled } from "./env.ts";
+import { bookFor, collectionKey, type Env, feeBps, feeRecipient, poolVenue, publicMessage, registryFor, rpcFor, siteChainId, venueEnabled } from "./env.ts";
 import { comparisonOf } from "../public/render.js";
 import { type AppEnv, cacheFor, cacheUntil, depthUntil, earliest, envelope, fail, quotesUntil, refuseCompromised, validate } from "./http.ts";
 import { getFirst, logoKey, logoStored, readDisplayImage, tokenImageKey } from "./media/store.ts";
 import { readRowImage } from "./media/rows.ts";
 import { reviewSwap, SwapError, swapOptions, SwapOptionsQuery, SwapReviewInput, swapSupported } from "./nftx-swap.ts";
+import { royaltiesEnabled } from "./royalties.ts";
 import { reviewSale, SellError, sellOptions, SellOptionsInput, SellReviewInput, sellSupported } from "./sell.ts";
 import { acceptOffer as acceptHubOffer, AcceptInput, HubOfferError, listOffers, OfferInput, offerRoute, OfferSubmission, offerWalletEnabled, prepareOffer as prepareHubOffer, submitOffer } from "./hub-offers.ts";
 import { CancelError, CancelInput, confirmCancel, MakerQuery, MakerOrdersQuery, makerOrders, prepareCancel } from "./cancel.ts";
@@ -73,9 +76,9 @@ export interface MarketplaceOptions {
 
 export interface MarketplaceRoutes {
   chainReads: typeof chainReads;
+  pricedWallet: MiddlewareHandler<AppEnv>;
   CollectionParams: typeof CollectionParams;
   DepthQuery: typeof DepthQuery;
-  FillRequest: typeof FillRequest;
   lookup: typeof lookup;
   originOf: typeof originOf;
   unavailableHere: typeof unavailableHere;
@@ -132,10 +135,10 @@ const BrowseQuery = z
  * read this minute. Sets the 429's Retry-After. No limiter bound (tests,
  * local runs without one) means no limit.
  */
-async function overChainReadLimit(c: Context<AppEnv>): Promise<boolean> {
+async function overChainReadLimit(c: Context<AppEnv>, units = 1): Promise<boolean> {
   const limiter = c.env.CHAIN_READS;
   if (!limiter) return false;
-  const { success } = await limiter.limit({ key: c.req.header("cf-connecting-ip") ?? "unknown" });
+  const { success } = await limiter.limit({ key: attemptKey(c.req.header("cf-connecting-ip")), delta: units });
   if (!success) c.header("Retry-After", "60");
   return !success;
 }
@@ -257,6 +260,7 @@ export function withoutOpenSea(record: CollectionRecord, env: Pick<Env, "operato
 
 export function createMarketplace(options: MarketplaceOptions = {}) {
   const app = new Hono<AppEnv>();
+  app.use("*", secureHttp);
 
   // The shared markup names an operator's own orders as the marketplace's (ui/operator-copy.ts).
   app.use("*", (c, next) => withOperatorCopy(Boolean(c.env.operatorMarket), () => withSiteChain(siteChainId(c.env), next),
@@ -277,6 +281,14 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
   // Public reads are an API first: any origin may call them, and embed the images.
   app.use("/v1/*", cors({ origin: "*", allowMethods: ["GET", "POST", "OPTIONS"], exposeHeaders: ["Request-Id", "Server-Timing"] }));
   app.use("/img/*", cors({ origin: "*", allowMethods: ["GET"] }));
+  app.use("/img/*", async (c, next) => {
+    const limiter = c.env.MEDIA_READS;
+    if (limiter && !(await limiter.limit({ key: attemptKey(c.req.header("cf-connecting-ip")) })).success) {
+      c.header("Retry-After", "60");
+      return fail(c, 429, "rate_limited", "Too many picture requests. Try again in a minute.");
+    }
+    await next();
+  });
   // Nothing a wallet is handed may name a compromised contract (http.ts refuseCompromised).
   app.use("/v1/*", refuseCompromised);
 
@@ -290,6 +302,15 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
       if (!venueEnabled(c.env, "opensea") &&
           /\/(?:opensea-listings|opensea-offers|fills\/opensea)\/?$/.test(path)) return venueOff(c);
       if (!venueEnabled(c.env, "nftx-v4") && /\/(?:nftx-v4-listings\/?$|swap\/)/.test(path)) return venueOff(c);
+    }
+    await next();
+  });
+
+  // Attach this only to handlers that quote or admit trades. Retired routes,
+  // browsing and cancellation have no payment terms to prepare.
+  const pricedWallet = createMiddleware<AppEnv>(async (c, next) => {
+    if (siteChainId(c.env) === 1 && (feeBps(c.env) > 0n || royaltiesEnabled(c.env)) && !rpcFor(c.env, 1)?.configured) {
+      return fail(c, 503, "not_configured", "Set RPC_URL to your own Ethereum endpoint before reviewing mainnet wallet actions.");
     }
     await next();
   });
@@ -308,7 +329,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
     if (error instanceof LiquidityUpstreamError) return fail(c, 502, "upstream_error", error.message);
     if (error instanceof SourceNotConfigured) return fail(c, 503, "not_configured", error.message);
     if (error instanceof UnsupportedFulfillment) return fail(c, 422, "unprocessable", error.message);
-    console.error(error);
+    console.error(publicMessage(error));
     return fail(c, 500, "internal_error", "Something failed on our side. Quote the Request-Id header if you report it.");
   });
 
@@ -324,13 +345,22 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
   // rolls out, an older version can answer a request for the new tag with its
   // own copy; the edge would then keep that stale copy under the new tag for a
   // year. So a module is cacheable only when its tag names the version serving
-  // it. Untagged modules keep the policy in public/_headers.
+  // it. An untagged module is always revalidated.
   app.get("/:module{[a-z][a-z0-9-]*\\.js}", async (c) => {
     let asset = await c.env.ASSETS.fetch(c.req.raw);
     const tag = new URL(c.req.url).searchParams.get("v");
-    if (!asset.ok || tag === null) return asset;
+    if (!asset.ok) return asset;
+    if (tag === null) {
+      const untagged = new Response(asset.body, asset);
+      untagged.headers.set("Cache-Control", "no-cache");
+      return untagged;
+    }
     if (options.versionAsset) asset = await options.versionAsset(asset, tag);
-    if (tag === c.env.CF_VERSION?.id) return asset;
+    if (tag === c.env.CF_VERSION?.id) {
+      const versioned = new Response(asset.body, asset);
+      versioned.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+      return versioned;
+    }
     const headers = new Headers(asset.headers);
     headers.set("Cache-Control", "no-store");
     return new Response(asset.body, { status: asset.status, headers });
@@ -388,7 +418,9 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
     if (page === "catalogue") c.header("Content-Security-Policy",pageSecurityHeaders(url.host)["Content-Security-Policy"]!.replace("form-action 'none'","form-action 'self'"));
     const version = c.env.CF_VERSION?.id || "dev";
     const operatorMarket = c.env.operatorMarket;
-    return c.html((options.page ?? defaultPage)({ title, description, page, body, boot, version, operatorMarket, operatorCollection }, c.env), status);
+    const pageBoot = boot && ["collection", "catalogue", "token", "wallet"].includes(page)
+      ? { ...(boot as object), feePolicy: { feeBps: Number(feeBps(c.env)), feeRecipient: feeRecipient(c.env) ?? "" } } : boot;
+    return c.html((options.page ?? defaultPage)({ title, description, page, body, boot: pageBoot, version, operatorMarket, operatorCollection }, c.env), status);
   }
 
   /**
@@ -709,7 +741,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
 
   // A wallet's NFTs across every catalogued collection, read from the books (wallet.ts).
   mountWalletRoutes(app, {
-    html: (c, title, description, body, status = 200) => html(c, "wallet", title, description, body, undefined, status),
+    html: (c, title, description, body, status = 200, walletCollections) => html(c, "wallet", title, description, body, { chainId: siteChainId(c.env), walletCollections }, status),
     notFound: renderNotFound,
   });
 
@@ -1099,19 +1131,21 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
     validate("query", DepthQuery),
     async (c) => {
       const ident = c.req.valid("param");
-      const [depth, record] = await Promise.all([
-        bookFor(c.env, ident).depth(ident, c.req.valid("query").limit),
-        lookup(c.env, collectionKey(ident)),
-      ]);
+      const record = await lookup(c.env, collectionKey(ident));
+      if (!record || record.status === "hidden") return fail(c, 404, "not_found", "No such collection.", "collection");
+      const depth = await bookFor(c.env, ident).depth(ident, c.req.valid("query").limit);
       // A second is long enough to absorb a burst and short enough not to matter.
       cacheUntil(c, 1, depthUntil(depth), 2);
       return c.json(withImages(depth, record, originOf(c)));
     },
   );
 
-  app.get("/v1/collections/:chainId/:collection/stats", validate("param", CollectionParams), async (c) =>
-    c.json(await bookFor(c.env, c.req.valid("param")).stats()),
-  );
+  app.get("/v1/collections/:chainId/:collection/stats", validate("param", CollectionParams), async (c) => {
+    const ident = c.req.valid("param");
+    const record = await lookup(c.env, collectionKey(ident));
+    if (!record || record.status === "hidden") return fail(c, 404, "not_found", "No such collection.", "collection");
+    return c.json(await bookFor(c.env, ident).stats());
+  });
 
   /** Live book: a snapshot on connect, then every change as it is applied. */
   app.get("/v1/collections/:chainId/:collection/ws", validate("param", CollectionParams), async (c) => {
@@ -1119,6 +1153,8 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
       return fail(c, 426, "invalid_request", "This address is a WebSocket. Connect with a WebSocket client.");
     }
     const ident = c.req.valid("param");
+    const record = await lookup(c.env, collectionKey(ident));
+    if (!record || record.status === "hidden") return fail(c, 404, "not_found", "No such collection.", "collection");
     const url = new URL(c.req.url);
     url.searchParams.set("chainId", String(ident.chainId));
     url.searchParams.set("collection", ident.collection);
@@ -1127,12 +1163,12 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
     // them whenever the site's setting says so, including after a later change (opensea-sharing.ts).
     forwarded.headers.delete(WITHHELD_SOCKET_HEADER);
     if (c.env.operatorMarket && !hasPageStanding(c.req.raw)) forwarded.headers.set(WITHHELD_SOCKET_HEADER, "outside");
-    return bookFor(c.env, ident).fetch(forwarded);
+    return (c.get("socketSession") ?? bookFor(c.env, ident)).fetch(forwarded);
   });
 
   // ---------------------------------------------------------------- images
 
-  const TokenImageParams = CollectionParams.extend({ tokenId: z.string().regex(/^\d{1,78}$/, "expected a token id") });
+  const TokenImageParams = CollectionParams.extend({ tokenId: TokenId });
   const ImageQuery = z.object({ size: z.enum(["thumb", "full"]).default("thumb") });
   const TokenImageQuery = ImageQuery.extend({ size: z.enum(["thumb", "full", "row"]).default("thumb") });
 
@@ -1212,6 +1248,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
       // operator's key, on that reader's behalf. Pictures the site's own pages have asked for are served.
       if (!result && c.env.operatorMarket?.openSeaWithheld) return noImage(c, "No image could be found for that token.");
       if (!result) {
+        if (await overChainReadLimit(c)) return tooManyChainReads(c);
         const book = bookFor(c.env, ident);
         // The book may not have been told what it is yet, straight after a deploy.
         await book.configure(syncConfigOf(record));
@@ -1257,6 +1294,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
     }
     if (!object && c.env.operatorMarket?.openSeaWithheld) return noImage(c, "This collection has no picture yet.");
     if (!object) {
+      if (await overChainReadLimit(c)) return tooManyChainReads(c);
       const book = bookFor(c.env, ident);
       await book.configure(syncConfigOf(record));
       if ((await book.ensureLogo()) === "ok") object = await getFirst(c.env, keys);
@@ -1268,14 +1306,18 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
 
   const bulkLookup = (env: Env) => (collection: string) => lookup(env, collectionKey({ chainId: siteChainId(env), collection }));
 
-  app.post("/v1/listings/bulk/build", requireOrderAdmission, chainReads, validate("json", BulkListingBuild), async (c) => {
+  app.post("/v1/listings/bulk/build", pricedWallet, requireOrderAdmission, validate("json", BulkListingBuild), async (c) => {
     if (!listingWallet(c.env)) return fail(c, 503, "not_configured", "Listing from a wallet is switched off.");
-    return c.json(await buildBulkListings(c.env, bulkLookup(c.env), c.req.valid("json")));
+    const body = c.req.valid("json");
+    if (await overChainReadLimit(c, body.listings.length)) return tooManyChainReads(c);
+    return c.json(await buildBulkListings(c.env, bulkLookup(c.env), body));
   });
 
-  app.post("/v1/listings/bulk/submit", requireOrderAdmission, chainReads, validate("json", BulkListingSubmit), async (c) => {
+  app.post("/v1/listings/bulk/submit", pricedWallet, requireOrderAdmission, validate("json", BulkListingSubmit), async (c) => {
     if (!listingWallet(c.env)) return fail(c, 503, "not_configured", "Listing from a wallet is switched off.");
-    return c.json(await submitBulkListings(c.env, bulkLookup(c.env), c.req.valid("json")));
+    const body = c.req.valid("json");
+    if (await overChainReadLimit(c, body.orders.length)) return tooManyChainReads(c);
+    return c.json(await submitBulkListings(c.env, bulkLookup(c.env), body));
   });
 
   // ---------------------------------------------------------------- native listings
@@ -1300,6 +1342,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
    */
   app.post(
     "/v1/collections/:chainId/:collection/listings",
+    pricedWallet,
     requireOrderAdmission,
     chainReads,
     validate("param", CollectionParams),
@@ -1324,6 +1367,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
    */
   app.post(
     "/v1/collections/:chainId/:collection/listings/prepare",
+    pricedWallet,
     chainReads,
     validate("param", CollectionParams),
     validate("json", ListingInput),
@@ -1342,6 +1386,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
   /** Listing from a wallet, step 2: the signed listing, checked against the chain, goes on the book. */
   app.post(
     "/v1/collections/:chainId/:collection/listings/submit",
+    pricedWallet,
     requireOrderAdmission,
     chainReads,
     validate("param", CollectionParams),
@@ -1379,11 +1424,12 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
    * ?tokenId=, each says whether it can buy that NFT (`covers`): a trait offer
    * only can if the NFT is in its set.
    */
-  app.get(offersPath, validate("param", CollectionParams), validate("query", z.object({ tokenId: z.string().regex(/^(0|[1-9]\d{0,77})$/).optional() })), async (c) => {
+  app.get(offersPath, validate("param", CollectionParams), validate("query", z.object({ tokenId: z.string().regex(/^(0|[1-9]\d{0,77})$/).optional(), seller: Address.optional() })), async (c) => {
     const record = await offerRecord(c);
     if (!record) return noOffers(c);
     cacheFor(c, 2);
-    return c.json({ data: await listOffers(c.env, record, c.req.valid("query").tokenId), walletEnabled: offerWalletEnabled(c.env) });
+    const { tokenId, seller } = c.req.valid("query");
+    return c.json({ data: await listOffers(c.env, record, tokenId, false, seller), walletEnabled: offerWalletEnabled(c.env) });
   });
 
   /**
@@ -1400,7 +1446,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
   });
 
   /** Making an offer, step 1: the amounts, and the wrap, approval or typed data to sign next. */
-  app.post(`${offersPath}/prepare`, chainReads, validate("param", CollectionParams), validate("json", OfferInput), async (c) => {
+  app.post(`${offersPath}/prepare`, pricedWallet, chainReads, validate("param", CollectionParams), validate("json", OfferInput), async (c) => {
     const record = await offerRecord(c);
     if (!record) return noOffers(c);
     try {
@@ -1411,7 +1457,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
   });
 
   /** Making an offer, step 2: the signed offer, checked against the chain, goes on the book. */
-  app.post(`${offersPath}/submit`, requireOrderAdmission, chainReads, validate("param", CollectionParams), validate("json", OfferSubmission), async (c) => {
+  app.post(`${offersPath}/submit`, pricedWallet, requireOrderAdmission, chainReads, validate("param", CollectionParams), validate("json", OfferSubmission), async (c) => {
     const record = await offerRecord(c);
     if (!record) return noOffers(c);
     if (!offerWalletEnabled(c.env)) return fail(c, 503, "not_configured", "Making offers from a wallet is switched off.");
@@ -1425,6 +1471,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
   /** Accepting an offer: the approval to send first, or the simulated acceptance transaction. */
   app.post(
     `${offersPath}/:hash/accept`,
+    pricedWallet,
     chainReads,
     validate("param", CollectionParams.extend({ hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) })),
     validate("json", AcceptInput),
@@ -1509,7 +1556,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
 
   /** Every offer this NFT could be sold into now, best for the seller first. Indicative until reviewed. */
   const sellPath = "/v1/collections/:chainId/:collection/sell/:tokenId" as const;
-  app.post(`${sellPath}/options`, chainReads, validate("param", CatalogueParams), validate("json", SellOptionsInput), async (c) => {
+  app.post(`${sellPath}/options`, pricedWallet, chainReads, validate("param", CatalogueParams), validate("json", SellOptionsInput), async (c) => {
     const record = await sellRecord(c);
     if (!record) return noSelling(c);
     try {
@@ -1520,7 +1567,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
   });
 
   /** One option for this seller: a fresh quote, the approval to send first, or the simulated sale transaction. */
-  app.post(`${sellPath}/review`, chainReads, validate("param", CatalogueParams), validate("json", SellReviewInput), async (c) => {
+  app.post(`${sellPath}/review`, pricedWallet, chainReads, validate("param", CatalogueParams), validate("json", SellReviewInput), async (c) => {
     const record = await sellRecord(c);
     if (!record) return noSelling(c);
     try {
@@ -1548,7 +1595,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
     }
   });
 
-  app.post(`${swapPath}/review`, chainReads, validate("param", CatalogueParams), validate("json", SwapReviewInput), async (c) => {
+  app.post(`${swapPath}/review`, pricedWallet, chainReads, validate("param", CatalogueParams), validate("json", SwapReviewInput), async (c) => {
     const { tokenId, ...ident } = c.req.valid("param");
     const record = await lookup(c.env, collectionKey(ident));
     if (!record || !swapSupported(record)) return fail(c, 404, "not_found", "NFTX swaps are offered on Ethereum Space Poggers.", "collection");
@@ -1583,12 +1630,13 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
 
   app.post(
     "/v1/collections/:chainId/:collection/purchases/quote",
-    chainReads,
+    pricedWallet,
     validate("param", CollectionParams),
     validate("json", PurchaseRequest),
     async (c) => {
       const ident = c.req.valid("param");
       const body = c.req.valid("json");
+      if (await overChainReadLimit(c, Math.max(1, body.listings?.length ?? 0, body.tokenIds.length, body.random ?? 0))) return tooManyChainReads(c);
       const record = await lookup(c.env, collectionKey(ident));
       if (!record || record.status !== "verified") return fail(c, 404, "not_found", "Purchases require a reviewed collection.", "collection");
       if ((body.source === "native" || body.source === "opensea") && !venueEnabled(c.env, body.source)) return venueOff(c);
@@ -1619,7 +1667,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
       }
       if (body.source === "native") return c.json(await quoteHubListing(c.env, record, { buyer: body.buyer, tokenIds: body.tokenIds, orderHash: body.orderHash, maxValueWei: body.maxValueWei }));
       if (!purchasable(record)) return fail(c, 400, "invalid_request", "OpenSea checkout covers reviewed Ethereum ERC-721 collections. CryptoPunks are not on Seaport.", "collection");
-      return c.json(await quoteOpenSeaPurchase(c.env, { ...ident, ...body, name: record.name, atomic: Boolean(c.env.operatorMarket) }));
+      return c.json(await quoteOpenSeaPurchase(c.env, { ...ident, ...body, name: record.name }));
     },
   );
 
@@ -1630,6 +1678,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
    */
   app.post(
     "/v1/collections/:chainId/:collection/fills/native",
+    pricedWallet,
     chainReads,
     validate("param", CollectionParams),
     validate("json", FillRequest),
@@ -1649,7 +1698,7 @@ export function createMarketplace(options: MarketplaceOptions = {}) {
   );
 
   options.mountExtraRoutes?.(app, {
-    chainReads, CollectionParams, DepthQuery, FillRequest, collectionResource, lookup, originOf, unavailableHere, html,
+    chainReads, pricedWallet, CollectionParams, DepthQuery, collectionResource, lookup, originOf, unavailableHere, html,
   });
   return app;
 }

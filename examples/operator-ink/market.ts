@@ -167,6 +167,12 @@ function inventory(local: LocalPage | null, sources: readonly Source[], url: URL
   else refresh.set("refresh", "1");
   const refreshPath = inkCollectionPath + (refresh.size ? "?" + refresh : "") + "#inventory";
   const now = Date.now();
+  // Keep the loaded pages' fixed ETH asks available even when a display filter hides their rows.
+  const fixedEthAsks = rows.flatMap(item => {
+    const price = item.venue === "native" ? item.ask : item.row.priceWei;
+    const until = Math.min(item.freshUntil, orderEndMs(item));
+    return price && until > now ? [[price, until]] : [];
+  });
   const aged = (item: BookRow) => now >= Math.min(item.freshUntil, orderEndMs(item));
   const weth = (item: BookRow) => item.venue === "opensea" && item.row.price?.currency === "WETH";
   const changing = (item: BookRow) => item.venue === "opensea" && item.row.fixedPrice === false;
@@ -179,7 +185,7 @@ function inventory(local: LocalPage | null, sources: readonly Source[], url: URL
     const left = BigInt(a.ask), right = BigInt(b.ask);
     return left < right ? -1 : left > right ? 1 : 0;
   });
-  return `<div class="book" id="inventory"><h2>Collection inventory</h2>
+  return `<div class="book" id="inventory" data-fixed-eth-asks="${esc(JSON.stringify(fixedEthAsks))}"><h2>Collection inventory</h2>
 <form method="get" action="${inkCollectionPath}#inventory">
 ${keys.flatMap(key => url.searchParams.getAll(key).map(value => `<input type="hidden" name="${key}" value="${esc(value)}">`)).join("")}
 <label>Venue <select name="venue"><option value="">All venues</option>${keys.map(key => `<option value="${key}"${key === venue ? " selected" : ""}>${venueNames[key]}</option>`).join("")}</select></label>
@@ -240,7 +246,7 @@ export async function inkMarket(request: Request, env: InkSettings & SettingVari
   if (path === nativeBase || path.startsWith(nativeBase + "/")) {
     const makerRead = path === nativeBase && request.method === "GET" && url.searchParams.has("maker");
     if (!native && !makerRead && ![nativeBase + "/cancel", nativeBase + "/cancel-draft", nativeBase + "/receipt"].includes(path)) return venueOff();
-    return nativeRoute(request, env, nativeHost, !native);
+    return nativeRoute(request, env, nativeHost);
   }
   if (request.method !== "GET" && request.method !== "HEAD") {
     return json({ error: "Ink marketplace routes are read-only." }, 405);

@@ -370,14 +370,19 @@ export function sellCapacity(quotes, remainingAfterSale = new Map()) {
   return capacity;
 }
 
+export function unspentSellOption(option, spentPools, unknownPoolSpendAt) {
+  return !unknownPoolSpendAt.has(option.venue)
+    && (!spentPools.has(option.venue) || option.expiresAt > spentPools.get(option.venue));
+}
+
 /** Pick the best remaining option for each NFT, in selection order. */
-export function allocateSellOptions(items, remainingAfterSale = new Map(), spentPools = new Map()) {
+export function allocateSellOptions(items, remainingAfterSale = new Map(), spentPools = new Map(), unknownPoolSpendAt = new Map()) {
   const capacity = sellCapacity(items.map(item => item.quote), remainingAfterSale);
   const plan = new Map();
   for (const { tokenId, quote } of items) {
     if (!quote) continue;
     const best = quote.options.find(o => livePoint(o) && capacity.get(sellOptionKey(o)) > 0
-      && (!spentPools.has(o.venue) || o.expiresAt > spentPools.get(o.venue)));
+      && unspentSellOption(o, spentPools, unknownPoolSpendAt));
     plan.set(tokenId, best ?? null);
     if (best) {
       const key = sellOptionKey(best);
@@ -1109,14 +1114,23 @@ export function checkoutDetails(state) {
     content += `<div class="purchase-quote"><h3>${esc(pandoCopy(state.step?.label ?? state.quote.label))} · purchase ${state.index + 1}</h3><dl><dt>Quoted price</dt><dd>${exactEth(state.quote.quotedValueWei)} ${esc(shownCurrency("ETH"))}</dd><dt>Maximum spend</dt><dd><strong>${exactEth(state.quote.maximumValueWei)} ${esc(shownCurrency("ETH"))}</strong></dd><dt>${pandoCopy("Added by Pando at checkout")}</dt><dd>0 ${esc(shownCurrency("ETH"))}</dd><dt>Network gas</dt><dd>Shown by your wallet, extra</dd></dl>${listingSplitMarkup(state.quote.listingSplit)}${seaportCartMarkup(state.quote.included, state.quote.skipped)}<p class="note">Venue fees are included. Confirm within 30 seconds or refresh the quote.</p></div>`;
   }
   if (state.pending?.hash) content += `<p class="note purchase-submitted">Transaction submitted: <a href="${esc(txLink(state.pending.hash))}" target="_blank" rel="noopener noreferrer">${esc(shortAddress(state.pending.hash))}</a></p>`;
-  if (state.phase === "uncertain" || state.pending?.hash) content += `<details class="purchase-help" id="purchase-recovery"${state.phase === "uncertain" ? " open" : ""}><summary>${state.pending?.hash ? "Sped up or cancelled in your wallet?" : "Recover the pending transaction"}</summary><div class="purchase-recovery"><label for="purchase-hash">${state.pending?.hash ? "Replacement transaction hash" : "Transaction hash from your wallet"}</label><input id="purchase-hash" placeholder="0x…" autocomplete="off" spellcheck="false"><button class="btn" type="button" data-purchase-action="track">Track transaction</button></div></details>`;
+  if (state.phase === "uncertain" || state.pending?.hash) content += `<details class="purchase-help" id="purchase-recovery"${state.phase === "uncertain" ? " open" : ""}><summary>${state.pending?.hash ? "Sped up or cancelled in your wallet?" : "Recover the pending transaction"}</summary><div class="purchase-recovery"><label for="purchase-hash">${state.pending?.hash ? "Replacement transaction hash" : "Transaction hash from your wallet"}</label><input id="purchase-hash" placeholder="0x…" autocomplete="off" spellcheck="false"><button class="btn" type="button" data-purchase-action="track">Track transaction</button></div>${state.phase === "uncertain" && !state.pending?.hash ? '<label><input id="purchase-checked-wallet" type="checkbox"> I checked my wallet activity and no purchase was sent.</label> <button class="btn" type="button" data-purchase-action="discard-unsent">Clear unsent request</button>' : ""}</details>`;
   if (state.receipts.length) content += `<details class="purchase-help purchase-history" id="purchase-history"><summary>${state.receipts.length} ${state.receipts.length === 1 ? "transaction" : "transactions"} confirmed · view receipts</summary><ul class="purchase-receipts">${state.receipts.map((receipt) => `<li><a href="${esc(txLink(receipt.hash))}" target="_blank" rel="noopener noreferrer">${esc(pandoCopy(receipt.label))}: ${receipt.tokenIds.map((id) => `#${esc(id)}`).join(", ")} ${receipt.deliveryUnconfirmed ? "· check NFT delivery" : "confirmed"}</a></li>`).join("")}</ul></details>`;
   if (state.steps.length > 0 || state.review) {
-    const hasSeaportCart = state.steps.some((step) => step.source === "seaport");
+    const seaportSteps = state.steps.filter((step) => step.source === "seaport");
+    const hasSeaportCart = seaportSteps.length > 0;
+    const seaportListings = seaportSteps.flatMap((step) => step.listings ?? []);
+    const onlyNative = seaportListings.length > 0 && seaportListings.every((item) => item.source === "native");
+    const onlyOpenSea = seaportListings.length > 0 && seaportListings.every((item) => item.source === "opensea");
+    const listingScope = onlyNative ? `${ownVenueName()} listings` : onlyOpenSea ? "OpenSea listings" : null;
     const explainer = hasSeaportCart
       ? state.steps.length === 1
-        ? pandoCopy("OpenSea and Pando listings go in one Seaport transaction. A listing cancelled or bought by someone else meanwhile is skipped and refunded; an NFT moved another way fails the whole transaction. Gas extra.")
-        : pandoCopy("OpenSea and Pando listings share one Seaport transaction (a listing cancelled or bought meanwhile is skipped and refunded; an NFT moved another way fails that transaction). Pool purchases are separate transactions; if a later one fails, earlier ones stay bought. Gas extra.")
+        ? (listingScope
+            ? `${listingScope} go in one Seaport transaction. A listing cancelled or bought by someone else meanwhile is skipped and refunded; an NFT moved another way fails the whole transaction. Gas extra.`
+            : pandoCopy("OpenSea and Pando listings go in one Seaport transaction. A listing cancelled or bought by someone else meanwhile is skipped and refunded; an NFT moved another way fails the whole transaction. Gas extra."))
+        : (listingScope
+            ? `${listingScope} share one Seaport transaction (a listing cancelled or bought meanwhile is skipped and refunded; an NFT moved another way fails that transaction). Pool purchases are separate transactions; if a later one fails, earlier ones stay bought. Gas extra.`
+            : pandoCopy("OpenSea and Pando listings share one Seaport transaction (a listing cancelled or bought meanwhile is skipped and refunded; an NFT moved another way fails that transaction). Pool purchases are separate transactions; if a later one fails, earlier ones stay bought. Gas extra."))
       : "Each purchase is its own transaction; if a later one fails, earlier ones stay bought. 1% slippage allowed; gas extra.";
     content += `<p class="note checkout-explainer">${explainer}</p>`;
   }

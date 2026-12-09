@@ -409,12 +409,11 @@ async function load(env: Env, pointer: string, gateways: string[], maxBytes: num
   }
   const failures: string[] = [];
   // On a chain OpenSea does not serve (public/chains.js), nothing is fetched from its hosts, at the
-  // first address or at any redirect. Elsewhere the download is what it always was.
+  // first address or at any redirect. Every chain applies the public-host check on every hop.
   const withoutOpenSea = !chainHasVenue(siteChainId(env), "opensea");
   for (const url of located.urls) {
     try {
-      if (withoutOpenSea) return await downloadAvoiding(url, maxBytes, env.mediaUserAgent ?? USER_AGENT);
-      return await download(url, maxBytes, env.mediaUserAgent ?? USER_AGENT);
+      return await download(url, maxBytes, env.mediaUserAgent ?? USER_AGENT, withoutOpenSea);
     } catch (error) {
       // Content that is too large is too large wherever it is read from.
       if (error instanceof MediaError && error.permanent) throw error;
@@ -429,30 +428,27 @@ async function load(env: Env, pointer: string, gateways: string[], maxBytes: num
 export const OPENSEA_HOSTS = /(?:^|\.)(?:opensea\.io|seadn\.io|openseauserdata\.com)$/i;
 const REDIRECTS = 5;
 
-/** download, refusing OpenSea's hosts at the first address and at each redirect, which it follows itself. */
-async function downloadAvoiding(url: string, maxBytes: number, userAgent: string): Promise<Uint8Array> {
-  let at = url;
-  for (let hop = 0; hop <= REDIRECTS; hop += 1) {
-    const host = new URL(at).hostname;
-    if (OPENSEA_HOSTS.test(host)) throw new MediaError(`${host} is OpenSea's, which this network does not use`, true);
-    const response = await fetch(at, { headers: { accept: "*/*", "user-agent": userAgent }, redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
-    if (!location) return download(at, maxBytes, userAgent, response);
+/** Resolve redirects explicitly. IPFS gateways and locations from a remote server get the same checks as a token URI. */
+async function download(url: string, maxBytes: number, userAgent: string, withoutOpenSea: boolean): Promise<Uint8Array> {
+  let at = new URL(url);
+  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  for (let hop = 0; hop <= REDIRECTS; hop++) {
+    if (!isPublicHost(at.hostname) || at.username || at.password) throw new MediaError("the pointer does not name a public host", true);
+    if (at.protocol !== "https:" && (at.protocol !== "http:" || hop > 0)) throw new MediaError("the picture address must use HTTPS after a redirect", true);
+    if (withoutOpenSea && OPENSEA_HOSTS.test(at.hostname.replace(/\.$/, ""))) throw new MediaError(`${at.hostname} is OpenSea's, which this network does not use`, true);
+    const response = await fetch(at.href, { headers: { accept: "*/*", "user-agent": userAgent }, redirect: "manual", signal });
+    const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get("location") : null;
+    if (!location) return readDownload(response, at.hostname, maxBytes);
     await response.body?.cancel();
-    at = new URL(location, at).href;
-    if (!at.startsWith("https://")) throw new MediaError(`${host} redirected to an address that is not https`);
+    at = new URL(location, at);
   }
   throw new MediaError("too many redirects");
 }
 
-async function download(url: string, maxBytes: number, userAgent: string, answered?: Response): Promise<Uint8Array> {
-  const response = answered ?? await fetch(url, {
-    headers: { accept: "*/*", "user-agent": userAgent },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
+async function readDownload(response: Response, host: string, maxBytes: number): Promise<Uint8Array> {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw new MediaError(`${new URL(url).hostname} answered ${response.status}`);
+    throw new MediaError(`${host} answered ${response.status}`);
   }
   const declared = Number(response.headers.get("content-length") ?? "0");
   if (declared > maxBytes) {

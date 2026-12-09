@@ -17,15 +17,16 @@ export function operatorVenueCopy(venues = ["native"]) {
 
 export const closedOrderNotice = "This marketplace no longer takes listings or offers, and the orders below stay valid until they are cancelled or expire.";
 
-const SEAPORT = "0x0000000000000068f116a894984e2db1123eb395";
-const CONDUIT = "0x1e0049783f008a0085193e00003d00cd54003c71";
+export const SEAPORT = "0x0000000000000068f116a894984e2db1123eb395";
+export const CONDUIT = "0x1e0049783f008a0085193e00003d00cd54003c71";
 const CONDUIT_KEY = "0x0000007b02230091a7ed01230072f7006a004d60a8d4e71d599b8104250f0000";
 const ZERO = "0x0000000000000000000000000000000000000000";
 const ZERO_HASH = `0x${"0".repeat(64)}`;
 const MAX_LIFETIME = 30 * 24 * 60 * 60;
+export const BULK_LISTING_SECONDS = 7 * 86_400;
 const field = (name, type) => ({ name, type });
 const ITEM = [field("itemType", "uint8"), field("token", "address"), field("identifierOrCriteria", "uint256"), field("startAmount", "uint256"), field("endAmount", "uint256")];
-const ORDER_TYPES = {
+export const ORDER_TYPES = {
   OrderComponents: [field("offerer", "address"), field("zone", "address"), field("offer", "OfferItem[]"), field("consideration", "ConsiderationItem[]"),
     field("orderType", "uint8"), field("startTime", "uint256"), field("endTime", "uint256"), field("zoneHash", "bytes32"), field("salt", "uint256"),
     field("conduitKey", "bytes32"), field("counter", "uint256")],
@@ -57,7 +58,7 @@ function checkLine(line, want, index, fail) {
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-function checkDomain(typedData, fail) {
+export function checkDomain(typedData, fail) {
   const d = typedData?.domain;
   if (!d || d.name !== "Seaport" || d.version !== "1.6" || num(d.chainId) !== BigInt(siteChain()) || !same(d.verifyingContract, SEAPORT)
     || Object.keys(d).some((k) => !["name", "version", "chainId", "verifyingContract"].includes(k))) fail("exchange");
@@ -65,7 +66,15 @@ function checkDomain(typedData, fail) {
   if (typedData.types && Object.hasOwn(typedData.types, "EIP712Domain")) fail("exchange");
 }
 
-function checkOrder(leaf, line, want, owner, index, nowSeconds, fail) {
+// The expiry is the selected duration from a block read during the build.
+// A batch reads a block per NFT. Allow five minutes for block/browser clock
+// skew, and keep the original build window while the seller reads the review.
+function validListingExpiry(end, duration, nowSeconds, { requestedAt = nowSeconds, receivedAt = nowSeconds } = {}) {
+  return end > BigInt(nowSeconds) && end >= BigInt(requestedAt) + duration - 300n
+    && end <= BigInt(receivedAt) + duration + 300n;
+}
+
+function checkOrder(leaf, line, want, owner, index, duration, fail) {
   if (!leaf || Array.isArray(leaf) || !Array.isArray(leaf.offer) || !Array.isArray(leaf.consideration)) fail(`order ${index + 1}`);
   const nft = leaf.offer[0];
   if (!same(leaf.offerer, owner) || !same(leaf.zone, ZERO) || num(leaf.orderType) !== 0n || !same(leaf.zoneHash, ZERO_HASH) || !same(leaf.conduitKey, CONDUIT_KEY)
@@ -81,17 +90,22 @@ function checkOrder(leaf, line, want, owner, index, nowSeconds, fail) {
   if (others.length !== expected.length || others.some(([amount], i) => amount !== expected[i])) fail(`fee lines of NFT ${index + 1}`);
   if (num(line.feeWei) > 0n && line.feeRecipient !== undefined && !same(others[0][1], line.feeRecipient)) fail(`fee recipient of NFT ${index + 1}`);
   if (num(line.royaltyWei) > 0n && !same(others.at(-1)[1], line.royaltyRecipient)) fail(`creator line of NFT ${index + 1}`);
-  // A day's leeway for a visitor's clock that runs slow.
+  // The builder backdates the start by one minute from its reference block.
   const end = num(leaf.endTime), start = num(leaf.startTime);
-  if (end < 0n || start < 0n || end !== num(line.expiration) || end <= start || end > BigInt(nowSeconds + MAX_LIFETIME + 86400) || start > BigInt(nowSeconds + 86400)) fail(`dates of NFT ${index + 1}`);
+  if (start < 0n || end !== num(line.expiration) || end - start !== duration + 60n) fail(`dates of NFT ${index + 1}`);
+}
+
+function checkBulkLine(line, want, index, nowSeconds, buildWindow, fail) {
+  checkLine(line, want, index, fail);
+  if (!validListingExpiry(num(line.expiration), BigInt(BULK_LISTING_SECONDS), nowSeconds, buildWindow)) fail(`dates of NFT ${index + 1}`);
 }
 
 /** Before any approval: the review list is the selection, with sound amounts. */
-export function checkBulkReview(prepared, input) {
+export function checkBulkReview(prepared, input, nowSeconds = Math.floor(Date.now() / 1000), buildWindow = {}) {
   const fail = (why) => { throw new Error(`The listings to review did not match your selection (${why}).`); };
   const chosen = input?.listings ?? [];
   if (!Array.isArray(prepared?.listings) || prepared.listings.length !== chosen.length) fail("number of listings");
-  chosen.forEach((want, index) => checkLine(prepared.listings[index], want, index, fail));
+  chosen.forEach((want, index) => checkBulkLine(prepared.listings[index], want, index, nowSeconds, buildWindow, fail));
   return true;
 }
 
@@ -101,7 +115,7 @@ export function checkBulkReview(prepared, input) {
  * price typed, paying the seller what the review shows, and every other leaf
  * Seaport's empty order. Throws with the reason; the wallet is not asked.
  */
-export function checkBulkTree(prepared, input, owner, nowSeconds = Math.floor(Date.now() / 1000)) {
+export function checkBulkTree(prepared, input, owner, nowSeconds = Math.floor(Date.now() / 1000), buildWindow = {}) {
   const fail = (why) => { throw new Error(`The listings to sign did not match your selection (${why}). Nothing was signed.`); };
   const { typedData, orders, listings } = prepared ?? {};
   const chosen = input?.listings ?? [];
@@ -133,8 +147,8 @@ export function checkBulkTree(prepared, input, owner, nowSeconds = Math.floor(Da
     const want = chosen[index];
     const line = listings[index];
     if (!sameJson(leaf, orders[index])) fail(`order ${index + 1} differs from the one submitted`);
-    checkLine(line, want, index, fail);
-    checkOrder(leaf, line, want, owner, index, nowSeconds, fail);
+    checkBulkLine(line, want, index, nowSeconds, buildWindow, fail);
+    checkOrder(leaf, line, want, owner, index, BigInt(BULK_LISTING_SECONDS), fail);
   });
   return true;
 }
@@ -153,18 +167,17 @@ export function checkListingPlan(plan, input, feePolicy, nowSeconds = Math.floor
   const fail = why => { throw new Error(`The listing differs from your review (${why}). Refresh the page and review it again.`); };
   const { amounts, typedData } = plan ?? {};
   if (!isAddress(input?.collection) || !isAddress(input.seller) || num(input.tokenId) < 0n) fail("selection");
-  if (plan?.route !== "seaport" || plan.exchange !== "Seaport 1.6" || plan.walletEnabled !== true || !amounts) fail("exchange");
+  if (plan?.route !== "seaport" || plan.exchange !== "Seaport 1.6" || typeof plan.walletEnabled !== "boolean" || !amounts) fail("exchange");
   const line = { ...amounts, collection: input.collection, tokenId: input.tokenId };
   if (num(amounts.royaltyWei) < 0n || (num(amounts.royaltyWei) === 0n && amounts.royaltyRecipient != null)) fail("creator royalty");
   checkLine(line, input, 0, fail);
-  const bps = num(feePolicy?.feeBps);
+  const bps = num(feePolicy ? feePolicy.feeBps : amounts.feeBps);
   if (bps < 0n || bps > MAX_FEE_BPS || num(amounts.feeBps) !== bps
     || num(amounts.feeWei) !== num(input.priceWei) * bps / 10000n
     || (num(amounts.feeWei) === 0n && amounts.feeRecipient != null)
-    || (num(amounts.feeWei) > 0n && (!isAddress(feePolicy?.feeRecipient) || !same(amounts.feeRecipient, feePolicy.feeRecipient)))) fail("marketplace fee");
-  const now = BigInt(nowSeconds), duration = num(input.durationSeconds), end = num(amounts.expiration);
-  // The builder uses the latest block timestamp. Allow five minutes for block and browser clock skew.
-  if (duration <= 0n || duration > BigInt(MAX_LIFETIME) || end <= now || end < now + duration - 300n || end > now + duration + 300n) fail("expiry");
+    || (num(amounts.feeWei) > 0n && (!isAddress(amounts.feeRecipient) || same(amounts.feeRecipient, ZERO) || (feePolicy && !same(amounts.feeRecipient, feePolicy.feeRecipient))))) fail("marketplace fee");
+  const duration = num(input.durationSeconds);
+  if (duration <= 0n || duration > BigInt(MAX_LIFETIME) || !validListingExpiry(num(amounts.expiration), duration, nowSeconds)) fail("expiry");
   if (plan.approval) {
     checkBulkApproval(plan.approval, { listings: [input] });
     if (typedData) fail("approval");
@@ -172,8 +185,7 @@ export function checkListingPlan(plan, input, feePolicy, nowSeconds = Math.floor
   }
   checkDomain(typedData, fail);
   if (typedData.primaryType !== "OrderComponents" || !sameJson(typedData.types, ORDER_TYPES)) fail("signature fields");
-  checkOrder(typedData.message, line, input, input.seller, 0, nowSeconds, fail);
-  if (num(typedData.message.startTime) !== end - duration - 60n) fail("duration");
+  checkOrder(typedData.message, line, input, input.seller, 0, duration, fail);
 }
 
 /** The EIP712Domain type wallets expect alongside the message's types. */
@@ -187,4 +199,34 @@ export function withDomainType(typedData) {
 /** The site's own orders as a venue, as site-voice.js names them; kept here so this module loads with no import (the Vercel storefront serves it alone). */
 function ownVenueName() {
   return typeof document !== "undefined" && document.body?.dataset?.operatorMarket !== undefined ? "Marketplace" : "Pando";
+}
+
+/** A warning is advisory until the maker explicitly accepts this reviewed price. */
+export function marketWarning(amounts, side, format) {
+  if (!amounts || num(amounts.priceWei) <= 0n) return "";
+  const price = num(amounts.priceWei), floor = num(amounts.floorWei), bid = num(amounts.bestOfferWei);
+  if (side === "bid" && floor > 0n && price * 100n > floor * 120n)
+    return `Your bid is more than 20% above the collection floor of ${format(floor)}.`;
+  if (side === "ask") {
+    const reference = floor >= bid ? floor : bid;
+    if (reference > 0n && price * 100n < reference * 80n)
+      return `Your listing is more than 20% below the ${floor >= bid ? "collection floor" : "best collection offer"} of ${format(reference)}.`;
+  }
+  return "";
+}
+
+/** Invalidate the buttons in place while the visitor types. Keep focus and the insertion point. */
+export function showEditedPrice(host, prefix, flow) {
+  if (!flow.dirty) return;
+  for (const previous of host.querySelectorAll("[data-reviewed-terms]")) previous.hidden = true;
+  const selector = `[data-${prefix}-action]`;
+  const button = [...host.querySelectorAll(selector)].find(el =>
+    ["wrap", "approve", "sign", "confirm-price", "prepare"].includes(el.getAttribute(`data-${prefix}-action`)));
+  if (button) {
+    button.setAttribute(`data-${prefix}-action`, "prepare");
+    button.hidden = false;
+    button.textContent = prefix === "list" ? "Review listing again" : "Review offer again";
+  }
+  const status = host.querySelector(".purchase-status");
+  if (status) status.textContent = flow.notice;
 }

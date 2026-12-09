@@ -56,11 +56,14 @@ import { z } from "zod";
 import type { CollectionRecord } from "./collections.ts";
 import { bookFor, type Env, rpcFor, venueEnabled } from "./env.ts";
 import { etherLogReader } from "./ether-logs.ts";
-import { acceptOffer as acceptHubOffer, listOffers, offerRoute } from "./hub-offers.ts";
+import { acceptOffer as acceptHubOffer, compareSellerProceeds, listOffers, offerRoute, saleReviewExpiry } from "./hub-offers.ts";
 import { listingRoute, listingWallet } from "./listings.ts";
 import { NFTX_V2_FACTORY, NFTX_V2_ZAP, NFTX_V4_ZAP, NFTX_V4_LOCKER } from "./purchases.ts";
 import { fetchNftxV2Sell, fetchNftxV4Sell, fetchOnChainV4Sell, NFTX_V2_SELL_ID, NFTX_V4_SELL_ID, nftxSellVersions } from "./sources/nftx-sell.ts";
 import { v4OnChain } from "./nftx-v4-onchain.ts";
+import { inspectOpenSeaSale } from "../../../packages/shared/src/seaport-sale.ts";
+import { orderHash } from "@hub/shared";
+import { requireClearOrders } from "./order-limits.ts";
 import { checkAtomicOpenSeaFill } from "./purchases-opensea.ts";
 import { fetchBestNftOffer, fetchTokenOffers } from "./sources/opensea-offers.ts";
 import { fetchOfferFulfillment } from "./sources/opensea.ts";
@@ -115,8 +118,10 @@ export type SellOption = {
   /** Venue fees and creator royalty, taken out of grossWei. */
   venueFeeWei: string;
   hubFeeWei: string;
-  /** What the seller receives, before gas. Indicative until reviewed. */
+  /** Sale proceeds after fee deductions, before gas. Indicative until reviewed. */
   sellerWei: string;
+  /** Total received when a signed fee or royalty also pays the selling wallet. */
+  walletProceedsWei?: string;
   expiresAt?: number | null;
   currency: "ETH" | "WETH";
   maker: string | null;
@@ -133,7 +138,7 @@ const abi = parseAbi([
   "function ownerOf(uint256) view returns(address)",
   "function getApproved(uint256) view returns(address)",
   "function isApprovedForAll(address,address) view returns(bool)",
-  "function setApprovalForAll(address,bool)",
+  "function getCounter(address) view returns(uint256)",
   "function approve(address,uint256)",
   "function vault(uint256) view returns(address)",
   "function mintAndSell721(uint256 vaultId, uint256[] ids, uint256 minEthOut, address[] path, address to)",
@@ -146,13 +151,8 @@ async function holderAt(c: Client, token: Address, tokenId: bigint, seller: Addr
   if (lower(owner) !== seller) deny("Only the wallet that holds this NFT can sell it. Connect the holder's wallet.");
 }
 
-const byProceeds = (a: SellOption, b: SellOption) => {
-  const x = BigInt(a.sellerWei), y = BigInt(b.sellerWei);
-  return x > y ? -1 : x < y ? 1 : 0;
-};
-
 /** Ranks options by the seller's proceeds, best first. Exported for tests. */
-export const rankOptions = (options: SellOption[]) => [...options].filter((o) => BigInt(o.sellerWei) > 0n).sort(byProceeds);
+export const rankOptions = (options: SellOption[]) => [...options].filter((o) => BigInt(o.sellerWei) > 0n).sort(compareSellerProceeds);
 
 /**
  * Every offer this NFT could be sold into now, best for the seller first.
@@ -172,12 +172,13 @@ export async function sellOptions(env: Env, record: CollectionRecord, tokenIdTex
 
   if (venueEnabled(env, "native") && offerRoute(record)) {
     // Every collection offer, and a trait offer only when the book has this NFT in its token set.
-    for (const o of await listOffers(env, record, tokenIdText, true)) {
+    for (const o of await listOffers(env, record, tokenIdText, true, seller)) {
       if (!o.covers || lower(o.maker ?? "") === seller) continue;
       options.push({
         venue: "hub", expiresAt: o.expiresAt, id: o.orderHash, scope: o.scope.kind === "collection" ? "collection" : "token",
         label: o.scope.kind === "tokens" ? `Hub offer for ${o.scope.traitType}: ${o.scope.traitValue}` : o.scope.kind === "token" ? `Hub offer on #${o.scope.tokenId}` : "Hub offer", grossWei: o.priceWei, venueFeeWei: o.royaltyWei,
         hubFeeWei: o.feeWei, sellerWei: o.sellerWei, currency: "WETH", maker: o.maker, remainingQuantity: o.remaining,
+        ...(o.walletProceedsWei && { walletProceedsWei: o.walletProceedsWei }),
         ...(o.royaltyRecipient && o.royaltyWei !== "0" ? { royalty: { amountWei: o.royaltyWei, recipient: o.royaltyRecipient } } : {}),
       });
     }
@@ -337,12 +338,13 @@ const topic = (a: string) => `0x${a.slice(2).toLowerCase().padStart(64, "0")}`;
  */
 export function checkSale(
   sale: SimCall,
-  e: { seller: Address; token: Address; tokenId: bigint; currency: "ETH" | "WETH"; buyer?: Address; ethBefore: bigint; ethAfter: bigint },
+  e: { seller: Address; token: Address; tokenId: bigint; currency: "ETH" | "WETH"; buyer?: Address; maxWethOut?: bigint; ethBefore: bigint; ethAfter: bigint },
 ): bigint {
   if (sale.status !== "0x1") deny("Selling into this offer would fail now. It may have been taken or withdrawn, or the pool has moved.");
   const me = topic(e.seller);
   let delivered = false;
   let weth = 0n;
+  let wethOut = 0n;
   // ETH is measured by the balance reads around the sale. After EIP-7708 every movement of ETH is
   // also a log, from the system address (or, traced, 0xee…ee), whether or not the simulation traces:
   // read with src/ether-logs.ts, never as a token. Today this simulation has no such log.
@@ -367,12 +369,16 @@ export function checkSale(
       const amount = BigInt(l.data);
       if (l.topics[1] === me) {
         if (at !== WETH) deny("The simulation moved a token out of your wallet. Nothing was sent.");
+        wethOut += amount;
+        if (wethOut > (e.maxWethOut ?? 0n)) deny("The sale spends more WETH from the seller than the reviewed fees.");
         weth -= amount;
       }
       if (l.topics[2] === me && at === WETH) weth += amount;
     } else if ((t0 === TRANSFER_SINGLE || t0 === TRANSFER_BATCH) && l.topics[2] === me) {
       deny("The simulation moved something else out of your wallet. Nothing was sent.");
-    } else if ((t0 === APPROVAL_FOR_ALL || (t0 === APPROVAL && l.topics.length === 3)) && l.topics[1] === me) {
+    } else if ((t0 === APPROVAL_FOR_ALL || t0 === APPROVAL) && l.topics[1] === me) {
+      // Some ERC-721 contracts emit approval clearing as part of this NFT's transfer.
+      if (t0 === APPROVAL && l.topics.length === 4 && at === e.token && l.topics[2] === topic(zeroAddress) && BigInt(l.topics[3]!) === e.tokenId) continue;
       deny("The sale would grant an approval from your wallet. Nothing was sent.");
     }
   }
@@ -387,7 +393,7 @@ export function checkSale(
 type Tx = { to: Address; data: Hex; value?: Hex | string };
 
 /** The approval (if any) and the sale, from the seller's account, in one simulated block. */
-async function simulateSale(c: Client, blockNumber: bigint, seller: Address, approval: Tx | null, sale: Tx, e: { token: Address; tokenId: bigint; currency: "ETH" | "WETH"; buyer?: Address }) {
+async function simulateSale(c: Client, blockNumber: bigint, seller: Address, approval: Tx | null, sale: Tx, e: { token: Address; tokenId: bigint; currency: "ETH" | "WETH"; buyer?: Address; maxWethOut?: bigint }) {
   const reader = { from: seller, to: BALANCE_READER, data: "0x" as Hex };
   const zeroGas = { maxFeePerGas: "0x0", maxPriorityFeePerGas: "0x0" };
   const calls = [
@@ -416,16 +422,14 @@ async function simulateSale(c: Client, blockNumber: bigint, seller: Address, app
 
 // ------------------------------------------------------------ reviewing one option
 
-async function approvalFor(c: Client, blockNumber: bigint, token: Address, tokenId: bigint, seller: Address, operator: Address, single: boolean, label: string) {
+async function approvalFor(c: Client, blockNumber: bigint, token: Address, tokenId: bigint, seller: Address, operator: Address, label: string) {
   const at = { blockNumber };
   const [forAll, approved] = await Promise.all([
     c.readContract({ ...at, address: token, abi, functionName: "isApprovedForAll", args: [seller, operator] }),
     c.readContract({ ...at, address: token, abi, functionName: "getApproved", args: [tokenId] }).catch(() => zeroAddress),
   ]);
   if (forAll || lower(approved) === operator) return null;
-  const data = single
-    ? encodeFunctionData({ abi, functionName: "approve", args: [operator, tokenId] })
-    : encodeFunctionData({ abi, functionName: "setApprovalForAll", args: [operator, true] });
+  const data = encodeFunctionData({ abi, functionName: "approve", args: [operator, tokenId] });
   return { to: token, data, value: "0x0", label };
 }
 
@@ -434,11 +438,12 @@ export type SellReview = {
   id: string;
   label: string;
   currency: "ETH" | "WETH";
-  amounts: { grossWei: string; venueFeeWei: string; hubFeeWei: string; sellerWei: string; minimumWei: string; royaltyWei?: string; royaltyRecipient?: string | null };
+  amounts: { grossWei: string; venueFeeWei: string; hubFeeWei: string; sellerWei: string; walletProceedsWei?: string; minimumWei: string; royaltyWei?: string; royaltyRecipient?: string | null };
   approval: { to: string; data: Hex; value: string; label: string } | null;
   /** `gas` only where the route needs more than a bare estimate (an NFTX sale on Sepolia). */
   transaction: { chainId: number; to: string; data: Hex; value: string; gas?: Hex } | null;
   blockNumber: string | null;
+  reviewExpiresAt: number;
   note: string;
 };
 
@@ -466,8 +471,9 @@ export async function reviewSale(env: Env, record: CollectionRecord, tokenIdText
     const r = await acceptHubOffer(env, record, id, { seller, tokenId: tokenIdText });
     return {
       venue, id, label: "Hub offer", currency: "WETH",
-      amounts: { grossWei: r.amounts.priceWei, venueFeeWei: r.amounts.royaltyWei, hubFeeWei: r.amounts.feeWei, sellerWei: r.amounts.sellerWei, minimumWei: r.amounts.sellerWei, royaltyWei: r.amounts.royaltyWei, royaltyRecipient: r.amounts.royaltyRecipient },
-      approval: r.approval, transaction: r.transaction as SellReview["transaction"], blockNumber: null,
+      amounts: { grossWei: r.amounts.priceWei, venueFeeWei: r.amounts.royaltyWei, hubFeeWei: r.amounts.feeWei, sellerWei: r.amounts.sellerWei,
+        walletProceedsWei: r.amounts.walletProceedsWei, minimumWei: r.amounts.walletProceedsWei ?? r.amounts.sellerWei, royaltyWei: r.amounts.royaltyWei, royaltyRecipient: r.amounts.royaltyRecipient },
+      approval: r.approval, transaction: r.transaction as SellReview["transaction"], blockNumber: null, reviewExpiresAt: r.reviewExpiresAt,
       note: "A Hub offer, settled through an existing exchange contract. The Hub fee and any creator royalty come out of the offer.",
     };
   }
@@ -509,7 +515,7 @@ export async function currentOpenSeaOffer(env: Env, record: CollectionRecord, to
   return offer;
 }
 
-export async function openSeaSaleCall(env: Env, token: Address, tokenIdText: string, seller: Address, id: string, atomic = false) {
+export async function openSeaSaleCall(env: Env, token: Address, tokenIdText: string, seller: Address, id: string, offer: OpenSeaOffer) {
   let fill: FulfillmentTransaction;
   try {
     fill = await fetchOfferFulfillment(env, { chainId: 1, orderHash: id, fulfiller: seller, protocolAddress: SEAPORT_ADDRESS, collection: token, tokenId: tokenIdText });
@@ -519,28 +525,46 @@ export async function openSeaSaleCall(env: Env, token: Address, tokenIdText: str
       ? "OpenSea refuses to prepare trades for this wallet (\"Account can not perform trading operations\")."
       : "OpenSea would not prepare this offer for your wallet. It may have been taken or withdrawn.");
   }
-  if (atomic) checkAtomicOpenSeaFill(fill);
-  return encodeOfferFill(fill, seller);
+  let tx: ReturnType<typeof encodeOfferFill>;
+  let checked: ReturnType<typeof inspectOpenSeaSale>;
+  try {
+    checkAtomicOpenSeaFill(fill);
+    tx = encodeOfferFill(fill, seller);
+    checked = inspectOpenSeaSale(tx.data, { collection: token, seller, tokenId: tokenIdText,
+      priceWei: String(offer.grossWei), feeWei: String(offer.venueFeeWei) });
+  } catch (error) {
+    if (error instanceof SellError) throw error;
+    return deny("The sale terms returned by OpenSea do not match the selected NFT and offer.");
+  }
+  const c = client(env);
+  if (await c.getChainId() !== 1) deny("The RPC used to review the OpenSea sale is not on Ethereum mainnet.");
+  const block = await c.getBlockNumber({ cacheTime: 0 });
+  const counter = await c.readContract({ address: SEAPORT_ADDRESS, abi, functionName: "getCounter",
+    args: [checked.bid.offerer as Address], blockNumber: block });
+  if (orderHash({ ...checked.bid, counter: String(counter) }) !== lower(id)) deny("The sale does not fill the OpenSea order you selected.");
+  return { ...tx, block, endsAt: checked.endsAt, buyer: checked.bid.offerer as Address, walletProceedsWei: checked.walletProceedsWei };
 }
 
 /** Accepting one OpenSea offer, as the Hub shows it, through OpenSea's fulfillment data for this seller and NFT. */
 export async function reviewOpenSeaOffer(env: Env, token: Address, tokenIdText: string, seller: Address, id: string, offer: OpenSeaOffer): Promise<SellReview> {
+  const started = Date.now();
   const c = client(env);
   const tokenId = BigInt(tokenIdText);
   const expected = offer.grossWei - offer.venueFeeWei;
-  const tx = await openSeaSaleCall(env, token, tokenIdText, seller, id);
-  const block = await c.getBlockNumber({ cacheTime: 0 });
+  const tx = await openSeaSaleCall(env, token, tokenIdText, seller, id, offer);
+  const block = tx.block;
   await holderAt(c, token, tokenId, seller, block);
-  const approval = await approvalFor(c, block, token, tokenId, seller, tx.operator, false,
-    tx.operator === lower(OPENSEA_CONDUIT_ADDRESS)
-      ? "Allow Seaport (through OpenSea's conduit) to transfer this collection's NFTs when you sell"
-      : "Allow Seaport to transfer this collection's NFTs when you sell");
-  const { received } = await simulateSale(c, block, seller, approval, tx, { token, tokenId, currency: "WETH" });
-  if (received !== expected) deny(`The simulation paid ${fmt(received)} WETH, not the ${fmt(expected)} WETH shown. Nothing was sent.`);
+  const approval = await approvalFor(c, block, token, tokenId, seller, tx.operator,
+    `Allow ${tx.operator} to transfer NFT #${tokenId}, including for signed OpenSea orders`);
+  if (approval) await requireClearOrders(env, 1, token, seller, "ask", tokenIdText, deny);
+  const { received } = await simulateSale(c, block, seller, approval, tx, { token, tokenId, currency: "WETH", buyer: tx.buyer, maxWethOut: offer.venueFeeWei });
+  if (received !== tx.walletProceedsWei) deny(`The simulation paid ${fmt(received)} WETH, not the ${fmt(tx.walletProceedsWei)} WETH shown. Nothing was sent.`);
   return {
     venue: "opensea", id, label: offer.label, currency: "WETH",
-    amounts: { grossWei: offer.grossWei.toString(), venueFeeWei: offer.venueFeeWei.toString(), hubFeeWei: "0", sellerWei: expected.toString(), minimumWei: expected.toString() },
+    amounts: { grossWei: offer.grossWei.toString(), venueFeeWei: offer.venueFeeWei.toString(), hubFeeWei: "0", sellerWei: expected.toString(),
+      ...(received !== expected && { walletProceedsWei: received.toString() }), minimumWei: received.toString() },
     approval, transaction: approval ? null : { chainId: 1, to: tx.to, data: tx.data, value: "0x0" }, blockNumber: block.toString(),
+    reviewExpiresAt: saleReviewExpiry(started, tx.endsAt),
     note: "Settled by Seaport 1.6 with OpenSea's fulfillment data. OpenSea's fee and any creator royalty come out of the offer. No Hub fee.",
   };
 }
@@ -591,25 +615,38 @@ export async function quoteNftxSale(env: Env, token: Address, tokenId: bigint, i
 
 /** Selling into an NFTX V2 or V4 pool through NFTX's own Zap, from a fresh quote. */
 export async function reviewNftxSale(env: Env, token: Address, tokenIdText: string, input: Pick<z.infer<typeof SellReviewInput>, "seller" | "venue" | "id" | "slippageBps">, chainId = 1): Promise<SellReview> {
+  const started = Date.now();
   const { seller, venue, id } = input;
   const c = client(env, chainId);
   const tokenId = BigInt(tokenIdText);
-  const { version, quote, minimum, zap, block, sale, onChain, payload } = await quoteNftxSale(env, token, tokenId, input, chainId);
-  if (onChain) return reviewOnChainSale(c, { token, tokenId, seller, venue, id, quote, minimum, zap, block, sale, payload, chainId, gasBps: onChain.saleGasBps, notice: onChain.notice });
+  const quoted = await quoteNftxSale(env, token, tokenId, input, chainId);
+  const { version, quote, zap, block, onChain, payload } = quoted;
+  let { minimum, sale } = quoted;
+  if (onChain) return reviewOnChainSale(c, { started, token, tokenId, seller, venue, id, quote, minimum, zap, block, sale, payload, chainId, gasBps: onChain.saleGasBps, notice: onChain.notice });
   await holderAt(c, token, tokenId, seller, block);
-  const approval = await approvalFor(c, block, token, tokenId, seller, zap, true, `Allow NFTX's ${version.toUpperCase()} Zap to take this NFT (this one only) when you sell`);
-  const { received, returnData } = await simulateSale(c, block, seller, approval, sale, { token, tokenId, currency: "ETH" });
+  const approval = await approvalFor(c, block, token, tokenId, seller, zap, `Allow NFTX's ${version.toUpperCase()} Zap to take this NFT (this one only) when you sell`);
+  const simulate = (tx: Tx) => simulateSale(c, block, seller, approval, tx, { token, tokenId, currency: "ETH" });
+  const { received, returnData } = await simulate(sale);
   if (version === "v2" && received !== quote) deny(`The simulation paid ${fmt(received)} ETH, not the ${fmt(quote)} ETH quoted. Nothing was sent.`);
   if (version === "v4") {
     // The Zap returns what it paid; it must be what the seller's balance shows.
     const [paid] = returnData.length === 66 ? decodeAbiParameters([{ type: "uint256" }], returnData) : [-1n];
     if (paid !== received) deny("The simulation's payment did not match the Zap's own figure. Nothing was sent.");
     if (received < minimum) deny("NFTX's pool has moved below the quote. Review again.");
+    // The venue quote can trail the pool. Protect the better price shown to the seller,
+    // then simulate the exact bytes that will go to their wallet at the same block.
+    const improvedMinimum = received * BigInt(10_000 - input.slippageBps) / 10_000n;
+    if (improvedMinimum > minimum) {
+      minimum = improvedMinimum;
+      sale = { to: zap, data: encodeFunctionData({ abi, functionName: "sellNFTForETH", args: [token, [tokenId], minimum] }) };
+      const final = await simulate(sale);
+      if (final.received !== received || final.returnData !== returnData) deny("The final sale could not confirm the improved pool price. Review again.");
+    }
   }
   return {
     venue, id, label: `NFTX ${version.toUpperCase()} pool`, currency: "ETH",
     amounts: { grossWei: received.toString(), venueFeeWei: "0", hubFeeWei: "0", sellerWei: received.toString(), minimumWei: minimum.toString() },
-    approval, transaction: approval ? null : { chainId: 1, to: sale.to, data: sale.data, value: "0x0" }, blockNumber: block.toString(),
+    approval, transaction: approval ? null : { chainId: 1, to: sale.to, data: sale.data, value: "0x0" }, blockNumber: block.toString(), reviewExpiresAt: saleReviewExpiry(started),
     note: version === "v2"
       ? "Sold into the NFTX V2 vault and its SushiSwap pool by NFTX's Zap. The vault's mint fee and the swap fee are included. No Hub fee."
       : "Sold into the NFTX V4 pool by NFTX's Zap. The swap fee is included; the collection pays no royalty. No Hub fee.",
@@ -625,11 +662,12 @@ export async function reviewNftxSale(env: Env, token: Address, tokenIdText: stri
  * of gas on a bare estimate.
  */
 async function reviewOnChainSale(c: Client, s: {
+  started: number;
   token: Address; tokenId: bigint; seller: Address; venue: Venue; id: string; quote: bigint; minimum: bigint; zap: Address; block: bigint;
   sale: Tx; payload: Record<string, unknown>; chainId: number; gasBps: bigint; notice: string;
 }): Promise<SellReview> {
   await holderAt(c, s.token, s.tokenId, s.seller, s.block);
-  const approval = await approvalFor(c, s.block, s.token, s.tokenId, s.seller, s.zap, true, "Allow NFTX's V4 Zap to take this NFT (this one only) when you sell");
+  const approval = await approvalFor(c, s.block, s.token, s.tokenId, s.seller, s.zap, "Allow NFTX's V4 Zap to take this NFT (this one only) when you sell");
   const { received, returnData } = await simulateSale(c, s.block, s.seller, approval, s.sale, { token: s.token, tokenId: s.tokenId, currency: "ETH" });
   const gross = typeof s.payload.grossWei === "string" ? s.payload.grossWei : null;
   const royalty = typeof s.payload.royaltyFeeWei === "string" ? s.payload.royaltyFeeWei : "0";
@@ -649,7 +687,7 @@ async function reviewOnChainSale(c: Client, s: {
   return {
     venue: s.venue, id: s.id, label: "NFTX V4 pool", currency: "ETH",
     amounts: { grossWei: gross ?? paid.toString(), venueFeeWei: royalty, hubFeeWei: "0", sellerWei: paid.toString(), minimumWei: s.minimum.toString(), royaltyWei: royalty, royaltyRecipient },
-    approval, transaction: approval ? null : { chainId: s.chainId, to: s.sale.to, data: s.sale.data, value: "0x0", ...(gas ? { gas } : {}) }, blockNumber: s.block.toString(),
+    approval, transaction: approval ? null : { chainId: s.chainId, to: s.sale.to, data: s.sale.data, value: "0x0", ...(gas ? { gas } : {}) }, blockNumber: s.block.toString(), reviewExpiresAt: saleReviewExpiry(s.started),
     note: `Sold into the NFTX V4 pool by NFTX's Zap. The pool's swap fee is included and the collection's royalty is paid out of the sale. No marketplace fee. ${s.notice}`,
   };
 }

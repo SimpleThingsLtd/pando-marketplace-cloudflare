@@ -4,6 +4,8 @@
 
 ## Before the first update
 
+Check your installed `release.json` for `buildFiles`. When upgrading from a release without that list, inspect the build entry point `examples/operator-ink/build-wallet.mjs`, the asset list `examples/cloudflare-marketplace/assets.mjs`, and the imports under `apps/api/src/ui/` (including `design-build.mjs`, `design-check.mjs`, `design-css.mjs` and `reserved-classes.mjs`). The earlier updater can omit these from its summary. The updated checker uses the build imports recorded in both release manifests.
+
 Pushing a branch to a connected repository can run its code on your host before review. A branch build can receive production secrets if you have shared them with previews.
 
 - **Vercel.** In your project's **Settings → Environment Variables**, scope production credentials, including the production database URL, to **Production** only. Check the scope of integration-provided variables too. Give **Preview** its own credentials or leave it without them. Verify that your production branch is the one you merge into. [Vercel environment variables](https://vercel.com/docs/environment-variables#environments) · [Vercel production branch](https://vercel.com/docs/git#production-branch)

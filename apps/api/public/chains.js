@@ -5,6 +5,8 @@
 // Nothing here is a setting: an operator chooses a chain, never these facts. The
 // contracts each chain uses are vetted in docs/contract-vetting-*.md (rule 6).
 
+import { pageBoot } from "./page-context.js";
+
 /**
  * @typedef {"opensea" | "nftx-v2" | "nftx-v4" | "native"} ChainVenue
  * @typedef {{
@@ -173,7 +175,7 @@ let serverChain = () => ETHEREUM;
  */
 export function siteChain() {
   if (typeof document === "undefined") return serverChain();
-  const id = Number(document.body?.dataset?.chainId);
+  const id = Number(pageBoot(document)?.chainId ?? document.body?.dataset?.chainId);
   return chainOf(id) ? id : ETHEREUM;
 }
 

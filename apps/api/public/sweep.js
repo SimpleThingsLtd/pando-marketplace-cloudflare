@@ -5,7 +5,7 @@
 // cart never buys or reserves anything.
 
 const version = new URL(import.meta.url).search;
-const { esc, fmtCount, fmtEth, selectionKey, SWEEP_MAX, sweepBar, sweepWei, marginal, curveCost, randomCurve, planSweep } =
+const { esc, fmtCount, fmtEth, selectionKey, sourceName, SWEEP_MAX, sweepBar, sweepWei, marginal, curveCost, randomCurve, planSweep } =
   /** @type {typeof import("./render.js")} */ (await import(`./render.js${version}`));
 
 /** The slider always runs from 0 to this many items. */
@@ -186,14 +186,63 @@ export function vaultBundles({ curves = [], randomPicks = new Map(), unitPicks =
 }
 
 /**
- * What the sweep added, in a few words. Plain text, for textContent.
- * @param {{ random?: { version: string, quantity: number }[], units?: { version: string, quantity: number, curve?: boolean }[], listings?: number }} [summary]
+ * Maximum number of items the sweep can add right now, up to SWEEP_MAX.
+ * When `asks` is null (listings are not yet known completely), returns SWEEP_MAX.
+ * @param {{ asks?: import("./render.js").SweepLevel[] | null, curves?: import("./render.js").SweepCurve[], randomStart?: Map<string, number>, units?: Map<string, import("./render.js").SweepUnit>, skipTokens?: Set<string>, skipPools?: Set<string> }} [options]
  */
-export function sweepBreakdown({ random = [], units = [], listings = 0 } = {}) {
+export function sweepLimit({ asks = null, curves = [], randomStart = new Map(), units = new Map(), skipTokens = new Set(), skipPools = new Set() } = {}) {
+  if (asks === null) return SWEEP_MAX;
+  let total = 0;
+  const seenPools = new Set();
+  for (const curve of curves) {
+    if (curve.kind !== "random" || !Array.isArray(curve.totalsWei) || skipPools.has(curve.poolId) || seenPools.has(curve.poolId)) continue;
+    seenPools.add(curve.poolId);
+    const start = randomStart.get(curve.poolId) ?? 0;
+    for (let have = 0; total < SWEEP_MAX && marginal(curve.totalsWei, start + have) !== null; have += 1) total += 1;
+  }
+  for (const [poolId, unit] of units) {
+    if (total >= SWEEP_MAX) return SWEEP_MAX;
+    if (skipPools.has(poolId) || !(unit.available > 0)) continue;
+    if (Array.isArray(unit.totalsWei)) {
+      const start = Math.max(0, Math.trunc(unit.start ?? 0) || 0);
+      for (let have = 0; total < SWEEP_MAX && have < unit.available && marginal(unit.totalsWei, start + have) !== null; have += 1) total += 1;
+    } else if (sweepWei(unit.priceWei) !== null) {
+      total += 1;
+    }
+  }
+  const seenTokens = new Set();
+  for (const level of asks) {
+    if (total >= SWEEP_MAX) return SWEEP_MAX;
+    if (level.source === "nftx" || level.tokenId === null || (level.currency ?? "ETH") !== "ETH" || sweepWei(level.takerWei) === null) continue;
+    const key = selectionKey(level.tokenId);
+    if (skipTokens.has(key) || seenTokens.has(key)) continue;
+    seenTokens.add(key);
+    total += 1;
+  }
+  return Math.min(SWEEP_MAX, total);
+}
+
+/**
+ * What the sweep added, in a few words. Plain text, for textContent.
+ * @param {{ random?: { version: string, quantity: number }[], units?: { version: string, quantity: number, curve?: boolean }[], listings?: { source: string, quantity: number }[] | Map<string, number> | Record<string, number> | number }} [summary]
+ * @param {boolean} [operator]
+ */
+export function sweepBreakdown({ random = [], units = [], listings = [] } = {}, operator) {
   const parts = [];
   for (const item of random) if (item.quantity > 0) parts.push(`${fmtCount(item.quantity)} random ${String(item.version ?? "v2").toUpperCase()}`);
   for (const item of units) if (item.quantity > 0) parts.push(`${fmtCount(item.quantity)} ${String(item.version ?? "v4").toUpperCase()}${item.curve ? "" : " at tile estimate"}`);
-  if (listings > 0) parts.push(`${fmtCount(listings)} OpenSea`);
+  if (typeof listings === "number") {
+    if (listings > 0) parts.push(`${fmtCount(listings)} ${listings === 1 ? "listing" : "listings"}`);
+  } else {
+    const entries = Array.isArray(listings)
+      ? listings.map((item) => [item.source, item.quantity])
+      : listings instanceof Map
+        ? [...listings.entries()]
+        : Object.entries(listings ?? {});
+    for (const [source, quantity] of entries) {
+      if (quantity > 0) parts.push(`${fmtCount(quantity)} ${sourceName(source, operator)}`);
+    }
+  }
   return parts.join(" · ");
 }
 

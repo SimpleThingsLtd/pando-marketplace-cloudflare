@@ -3,6 +3,7 @@
 // spending. Every transaction still requires its own wallet confirmation.
 
 import { chainOf, shownCurrency, siteChain } from "./chains.js";
+const { checkPoolPurchase, checkPurchaseListings } = await import(`./wallet-review.js${new URL(import.meta.url).search}`);
 
 /** The site's network as a sentence names it: Ethereum mainnet, or the Sepolia test network. */
 const networkName = () => siteChain() === 1 ? "Ethereum mainnet" : `the ${chainOf(siteChain())?.name ?? "site's network"}`;
@@ -13,6 +14,7 @@ const HASH = /^0x[0-9a-fA-F]{64}$/;
 const UINT = /^\d{1,78}$/;
 const DATA = /^0x(?:[0-9a-fA-F]{2}){4,}$/;
 const MAX_QUOTE_AGE = 30_000;
+const MAX_QUEUE_CONSENT = 5 * 60_000;
 const RPC_UINT = /^0x[0-9a-fA-F]+$/;
 const keyOf = (id) => {
   if (typeof id !== "string" || !UINT.test(id)) throw new Error("A selected NFT has an invalid token ID.");
@@ -21,17 +23,6 @@ const keyOf = (id) => {
 const message = (error) => error instanceof Error ? error.message : String(error?.message ?? error);
 const MAX_SEAPORT_CART = 20;
 const SEAPORT_1_6 = "0x0000000000000068f116a894984e2db1123eb395";
-// Ethereum Seaport 1.6 selectors for the fulfillment methods built by the server.
-const SEAPORT_BUY = {
-  opensea: ["0xfb0f3ee1", "0x00000000", "0xe7acab24"],
-  native: ["0xe7acab24"],
-  seaport: ["0x87201b41"],
-};
-// Pin the same two Ethereum purchase routes that the server simulates.
-const NFTX_BUY = {
-  v2: { to: "0x0fc584529a2aefa997697fafacba5831fac0c22d", selector: "0x7fc82484" },
-  v4: { to: "0x000000144106c1bfc69fbbd04d56220e1a0a9a3c", selector: "0x3fafebf8" },
-};
 const ERC721_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
 /**
@@ -91,6 +82,9 @@ export function buildPurchaseSteps(items) {
   // Random V2 redeems: a count per vault, no token IDs (the vault picks them).
   const random = new Map();
   for (const item of items) {
+    if ((item?.source === "native" || item?.source === "nftx") && item.currency != null && item.currency !== "ETH") {
+      throw new Error("This purchase requires a listing or pool priced in ETH. Refresh the selection.");
+    }
     if (item?.random !== undefined) {
       if (item.source !== "nftx" || item.version !== "v2" || typeof item.poolId !== "string" || !RANDOM_POOL.test(item.poolId)
         || !Number.isInteger(item.random) || item.random < 1 || item.random > 100) throw new Error("A random NFT selection is invalid. Remove it and add it again.");
@@ -100,7 +94,8 @@ export function buildPurchaseSteps(items) {
     const tokenId = keyOf(item.tokenId);
     if (seen.has(tokenId)) throw new Error(`Token #${tokenId} is selected more than once.`);
     seen.add(tokenId);
-    if (item.source === "nftx" && typeof item.poolId === "string" && item.poolId.length <= 200 && ["v2", "v4"].includes(item.version)) {
+    if (item.source === "nftx" && typeof item.poolId === "string" &&
+        ((item.version === "v2" && RANDOM_POOL.test(item.poolId)) || (item.version === "v4" && item.poolId === "v4"))) {
       const group = grouped.get(item.poolId) ?? [];
       group.push({ ...item, tokenId });
       grouped.set(item.poolId, group);
@@ -179,7 +174,8 @@ export function buildPurchaseSteps(items) {
 }
 
 function validTransaction(tx) {
-  return tx?.chainId === siteChain() && ADDRESS.test(tx.to) && DATA.test(tx.data) && typeof tx.value === "string" && UINT.test(tx.value);
+  return tx?.chainId === siteChain() && ADDRESS.test(tx.to) && typeof tx.data === "string" && tx.data.length <= 200_002 &&
+    DATA.test(tx.data) && typeof tx.value === "string" && UINT.test(tx.value);
 }
 
 // A transaction lookup can be missing or refer to a different hash. An
@@ -222,22 +218,21 @@ export function validatePurchaseQuote(quote, startedAt, now) {
 
 // Fixed-price listings name the selected order. A change to one listing must
 // not be hidden by another cheaper listing (or a skipped listing) in a cart.
-function checkOperatorPurchase(step, quote, slippageBps) {
-  const selector = quote.transaction.data.slice(0, 10).toLowerCase();
+async function checkPurchase(step, quote, slippageBps, wallet, buyer, collection) {
   if (BigInt(quote.quotedValueWei) === 0n || (step.source !== "seaport" && quote.included !== undefined)) {
     throw new Error("The quote does not describe the selected purchase.");
   }
   if (step.source === "nftx") {
-    const route = NFTX_BUY[step.items[0].version];
     const ceiling = (BigInt(quote.quotedValueWei) * (10_000n + BigInt(slippageBps)) + 9_999n) / 10_000n;
-    if (!route || quote.transaction.to.toLowerCase() !== route.to || selector !== route.selector ||
-        quote.transaction.value !== quote.maximumValueWei || BigInt(quote.maximumValueWei) > ceiling) {
+    if (quote.transaction.value !== quote.maximumValueWei || BigInt(quote.maximumValueWei) > ceiling) {
       throw new Error("The NFTX transaction does not match the reviewed route or spending limit.");
     }
-    return;
+    return checkPoolPurchase(quote.transaction, step, buyer, collection);
   }
-  if (quote.transaction.to.toLowerCase() !== SEAPORT_1_6 || !SEAPORT_BUY[step.source]?.includes(selector) || quote.transaction.value !== quote.maximumValueWei
+  if (quote.transaction.to.toLowerCase() !== SEAPORT_1_6 || quote.transaction.value !== quote.maximumValueWei
     || quote.quotedValueWei !== quote.maximumValueWei) throw new Error("The fixed-price Seaport quote does not match its transaction.");
+  const terms = { chainId: quote.transaction.chainId, collection, buyer, value: quote.transaction.value,
+    expiresAt: quote.expiresAt, cart: step.source === "seaport" };
   function checkPrice(item, price, split) {
     const cap = item.takerWei ?? item.priceWei;
     if (cap != null && (!UINT.test(cap) || BigInt(price) > BigInt(cap))) {
@@ -253,7 +248,8 @@ function checkOperatorPurchase(step, quote, slippageBps) {
   }
   if (step.source !== "seaport") {
     checkPrice(step.items[0], quote.maximumValueWei, quote.listingSplit);
-    return;
+    return checkPurchaseListings(wallet, quote.transaction.data, { ...terms, listings: [{ source: step.source,
+      tokenId: step.tokenIds[0], priceWei: quote.maximumValueWei, orderHash: step.orderHash, listingSplit: quote.listingSplit }] });
   }
   const selected = new Map(step.items.map(item => [item.id.toLowerCase(), item]));
   let total = 0n;
@@ -274,6 +270,8 @@ function checkOperatorPurchase(step, quote, slippageBps) {
   }
   if (selected.size) throw new Error("The quote does not account for every selected listing.");
   if (total <= 0n || total !== BigInt(quote.maximumValueWei)) throw new Error("The included listing prices do not add up to the wallet maximum.");
+  if (quote.maximumFulfilled !== quote.included.length) throw new Error("The number of purchases differs from the included listings.");
+  return checkPurchaseListings(wallet, quote.transaction.data, { ...terms, listings: quote.included });
 }
 
 /**
@@ -281,10 +279,11 @@ function checkOperatorPurchase(step, quote, slippageBps) {
  * exercised without a browser, a real wallet, or a transaction on-chain.
  */
 export class PurchaseQueue {
-  constructor({ provider, quote, storage, storageKey, collection = null, operatorMarket = false, now = Date.now, onChange = () => {}, onSuccess = () => {} }) {
+  /** @param {{provider: any, quote: Function, storage: any, storageKey: string, collection?: string | null, visible?: () => boolean, now?: () => number, onChange?: Function, onSuccess?: Function}} options */
+  constructor({ provider, quote, storage, storageKey, collection = null, visible = () => globalThis.document?.hidden !== true, now = Date.now, onChange = () => {}, onSuccess = () => {} }) {
     this.provider = null;
     this.collection = collection;
-    this.operatorMarket = operatorMarket;
+    this.visible = visible;
     this.quoteRequest = quote;
     this.storage = storage;
     this.storageKey = storageKey;
@@ -461,10 +460,11 @@ export class PurchaseQueue {
 
   sequenceIsActive(review = this.consent) {
     return Boolean(review && this.autoContinue && this.consent === review && this.review === review
-      && review.buyer === this.account && review.epoch === this.epoch && this.chainId === siteChain());
+      && this.visible() && this.now() < review.expiresAt && review.buyer === this.account && review.epoch === this.epoch && this.chainId === siteChain());
   }
 
   assertReviewedStep(quote, review) {
+    if (!this.visible() || this.now() >= review?.expiresAt) throw new Error("Guided checkout paused. Review the remaining purchases in this tab.");
     const approved = review?.steps.find((step) => step.id === this.step?.id);
     if (!approved || approved.identity !== stepIdentity(this.step)
       || review.buyer !== this.account || review.epoch !== this.epoch || this.chainId !== siteChain()
@@ -494,22 +494,24 @@ export class PurchaseQueue {
     const displayed = fixed ? step.items[0].takerWei ?? step.items[0].priceWei : null;
     const approved = this.consent?.steps.find(approved => approved.identity === identity);
     const accepted = approved?.maximumValueWei;
-    const ceiling = this.operatorMarket ? accepted ?? displayed : null;
+    const ceiling = accepted ?? displayed;
     const quote = await this.quoteRequest({
       source: step.source, ...(step.poolId ? { poolId: step.poolId } : {}),
       tokenIds: [...step.tokenIds], ...(step.random ? { random: step.random } : {}), ...(step.orderHash ? { orderHash: step.orderHash } : {}),
       ...(step.listings ? { listings: step.listings.map((item, i) => {
         const reviewed = approved?.included?.find(row => row.orderHash.toLowerCase() === item.orderHash.toLowerCase());
         const limit = reviewed?.priceWei ?? step.items[i].takerWei ?? step.items[i].priceWei;
-        return { ...item, ...(this.operatorMarket && limit != null && { maxValueWei: limit }) };
+        return { ...item, ...(limit != null && { maxValueWei: limit }) };
       }) } : {}),
       buyer, slippageBps, ...(ceiling != null ? { maxValueWei: ceiling } : {}),
     });
     if (epoch !== this.epoch || buyer !== this.account || this.chainId !== siteChain() || identity !== stepIdentity(step)) {
       throw new Error("The wallet or purchase changed while quoting. Review the remaining purchases again.");
     }
-    const checked = validatePurchaseQuote(quote, startedAt, this.now());
-    if (this.operatorMarket) checkOperatorPurchase(step, checked, slippageBps);
+    const checked = validatePurchaseQuote(structuredClone(quote), startedAt, this.now());
+    await checkPurchase(step, checked, slippageBps, this.provider, buyer, this.collection);
+    if (epoch !== this.epoch || identity !== stepIdentity(step)) throw new Error("The wallet or purchase changed while checking the quote.");
+    validatePurchaseQuote(checked, startedAt, this.now());
     return { ...checked, buyer, epoch, slippageBps, identity };
   }
 
@@ -560,7 +562,7 @@ export class PurchaseQueue {
       if (workId !== this.workId) return;
       if (!current()) throw new Error("The wallet or selection changed. Review the remaining purchases again.");
       this.review = Object.freeze({
-        buyer, epoch, slippageBps, startIndex,
+        buyer, epoch, slippageBps, startIndex, expiresAt: this.now() + MAX_QUEUE_CONSENT,
         maximumValueWei: quotes.reduce((total, quote) => total + BigInt(quote.maximumValueWei), 0n).toString(),
         steps: Object.freeze(remaining.map((step, i) => Object.freeze({
           id: step.id, label: step.label, tokenIds: Object.freeze([...step.tokenIds]), random: step.random ?? null, identity: identities[i],
@@ -656,6 +658,7 @@ export class PurchaseQueue {
   }
 
   expireQuote() {
+    if (this.consent && (!this.visible() || this.now() >= this.consent.expiresAt)) return this.pauseSequence();
     if (this.phase === "quoted" && this.now() >= this.quote.validUntil) {
       this.quote = null;
       this.revokeSequence();
@@ -667,7 +670,7 @@ export class PurchaseQueue {
 
   async confirm() {
     if (this.phase !== "quoted" || !this.quote || this.pending) return;
-    const quote = this.quote;
+    const quote = structuredClone(this.quote);
     const consent = this.consent;
     const step = this.step;
     this.phase = "confirming";
@@ -683,9 +686,12 @@ export class PurchaseQueue {
         this.assertReviewedStep(quote, consent);
       }
       validatePurchaseQuote(quote, quote.reviewedAt, this.now());
+      await checkPurchase(step, quote, quote.slippageBps, this.provider, account, this.collection);
+      if (quote.epoch !== this.epoch || this.step !== step || quote.identity !== stepIdentity(step) || (consent && !this.sequenceIsActive(consent))) {
+        throw new Error("The wallet or purchase changed during verification. Review it again.");
+      }
+      validatePurchaseQuote(quote, quote.reviewedAt, this.now());
       const tx = quote.transaction;
-      // A Seaport cart is only ever sent to Seaport 1.6 itself.
-      if (step.source === "seaport" && String(tx.to).toLowerCase() !== SEAPORT_1_6) throw new Error("This purchase is not addressed to Seaport. Request a new quote.");
       // Save an intent BEFORE opening the wallet. If the page reloads during
       // confirmation, it must not offer another send with an unknown outcome.
       this.pending = {
@@ -693,7 +699,7 @@ export class PurchaseQueue {
         ...(Array.isArray(quote.included) ? { includedTokenIds: quote.included.map((item) => item.tokenId) } : {}),
       };
       this.persist();
-      this.notice = "Confirm or reject this purchase in your wallet.";
+      this.notice = `Wallet request ${this.index + 1} of ${this.steps.length}: ${step.label}, ${step.random ? step.random + " random NFTs" : step.tokenIds.map(id => "#" + id).join(", ")}.`;
       this.changed();
       requested = true;
       const hash = await this.provider.request({ method: "eth_sendTransaction", params: [{
@@ -724,6 +730,24 @@ export class PurchaseQueue {
     this.changed();
   }
 
+  async discardUnsent(checkedActivity) {
+    const held = this.pending;
+    if (!checkedActivity || this.phase !== "uncertain" || !held || held.hash || held.originalHash || held.nonce != null) {
+      throw new Error("Check wallet activity and confirm there is no submitted purchase first.");
+    }
+    await this.refreshWallet(false);
+    if (this.pending !== held || this.phase !== "uncertain" || held.hash || this.account !== held.buyer || this.chainId !== siteChain()) {
+      throw new Error("Reconnect the wallet that reviewed this purchase and check its activity.");
+    }
+    this.pending = null;
+    this.revokeSequence();
+    this.quote = null;
+    this.phase = "paused";
+    this.notice = "The unsent request was cleared. Review the purchase again to continue.";
+    this.persist();
+    this.changed();
+  }
+
   async trackHash(hash) {
     const pending = this.pending;
     if (!pending || !HASH.test(hash)) throw new Error("Enter the full transaction hash from your wallet.");
@@ -739,16 +763,16 @@ export class PurchaseQueue {
     const tx = await this.provider.request({ method: "eth_getTransactionByHash", params: [hash] });
     stillCurrent();
     if (!tx || tx.from?.toLowerCase() !== pending.buyer || !RPC_UINT.test(tx.nonce) ||
-        (this.operatorMarket && !identifiedCall(tx, hash, pending.buyer))) {
+        !identifiedCall(tx, hash, pending.buyer)) {
       throw new Error("That transaction does not match this purchase. Check the hash in your wallet.");
     }
     const nonce = BigInt(tx.nonce).toString();
     if (originalNonce !== null && nonce !== originalNonce) throw new Error("That transaction has a different nonce and cannot replace this purchase.");
     const purchase = this.matchesPurchase(tx, pending);
     const isOriginal = hash.toLowerCase() === (pending.originalHash ?? heldHash)?.toLowerCase();
-    if (this.operatorMarket && isOriginal && !purchase) throw new Error("The original transaction does not match the reviewed purchase.");
+    if (isOriginal && !purchase) throw new Error("The original transaction does not match the reviewed purchase.");
     if (originalNonce === null && !purchase) throw new Error("That transaction does not match this purchase. Its original nonce is unknown, so a cancellation cannot be verified.");
-    if (this.operatorMarket && originalNonce === null && tx.blockNumber != null) {
+    if (originalNonce === null && tx.blockNumber != null) {
       const block = await this.provider.request({ method: "eth_getBlockByNumber", params: [tx.blockNumber, false] });
       stillCurrent();
       if (!RPC_UINT.test(block?.timestamp ?? "") || !Number.isFinite(pending.startedAt)) throw new Error("The transaction time could not be verified.");
@@ -758,7 +782,7 @@ export class PurchaseQueue {
     pending.originalHash ??= pending.hash ?? hash;
     pending.hash = hash;
     pending.nonce = nonce;
-    if (this.operatorMarket) pending.nonceVerified = true;
+    pending.nonceVerified = true;
     pending.replacement = !purchase;
     this.phase = "pending";
     this.notice = purchase ? "Transaction found. Waiting for its receipt." : "Replacement found with the same nonce. Waiting for its receipt before deciding whether this purchase was cancelled.";
@@ -776,19 +800,19 @@ export class PurchaseQueue {
   /** Only an observed transaction establishes the original wallet nonce. */
   async observeNonce(pending = this.pending) {
     if (!pending || this.pending !== pending) throw new Error("The pending purchase changed. Check its current status.");
-    if (typeof pending.nonce === "string" && UINT.test(pending.nonce) && (!this.operatorMarket || pending.nonceVerified === true)) return pending.nonce;
+    if (typeof pending.nonce === "string" && UINT.test(pending.nonce) && pending.nonceVerified === true) return pending.nonce;
     if (!pending.hash) throw new Error("The original transaction hash is not known yet.");
     const tracked = pending.hash;
     const hash = pending.originalHash ?? tracked;
     const tx = await this.provider.request({ method: "eth_getTransactionByHash", params: [hash] });
     if (this.pending !== pending || pending.hash !== tracked) throw new Error("The tracked transaction changed. Check it again.");
     if (!this.matchesPurchase(tx, pending) || !RPC_UINT.test(tx.nonce) ||
-        (this.operatorMarket && (!identifiedCall(tx, hash, pending.buyer) ||
-          (pending.nonce !== undefined && pending.nonce !== BigInt(tx.nonce).toString())))) {
+        !identifiedCall(tx, hash, pending.buyer) ||
+        (pending.nonce !== undefined && pending.nonce !== BigInt(tx.nonce).toString())) {
       throw new Error("The wallet cannot verify the original transaction and its nonce yet. Keep this purchase paused and try again when it appears in the wallet.");
     }
     pending.nonce = BigInt(tx.nonce).toString();
-    if (this.operatorMarket) pending.nonceVerified = true;
+    pending.nonceVerified = true;
     pending.originalHash = hash;
     this.persist();
     return pending.nonce;
@@ -814,21 +838,19 @@ export class PurchaseQueue {
         return;
       }
       if (receipt.transactionHash?.toLowerCase() !== hash.toLowerCase() || !["0x0", "0x1"].includes(receipt.status) ||
-          (this.operatorMarket && !RPC_UINT.test(receipt.blockNumber ?? ""))) {
+          !RPC_UINT.test(receipt.blockNumber ?? "")) {
         throw new Error("The wallet returned an unexpected receipt. Tracking will continue.");
       }
-      if (this.operatorMarket) {
-        const tx = await this.provider.request({ method: "eth_getTransactionByHash", params: [hash] });
-        if (this.pending !== pending || pending.hash !== hash) return;
-        if (!identifiedCall(tx, hash, pending.buyer) || BigInt(tx.nonce).toString() !== pending.nonce ||
-            receipt.from?.toLowerCase() !== pending.buyer || receipt.to?.toLowerCase() !== tx.to?.toLowerCase() ||
-            (tx.to === null && receipt.to !== null)) {
-          throw new Error("The receipt and transaction do not match the tracked purchase or its replacement. Tracking will continue.");
-        }
-        const samePurchase = this.matchesPurchase(tx, pending);
-        const differentCall = !samePurchase && hash.toLowerCase() !== pending.originalHash?.toLowerCase();
-        if (!(pending.replacement ? differentCall : samePurchase)) throw new Error("The mined call differs from the tracked transaction. Tracking will continue.");
+      const tx = await this.provider.request({ method: "eth_getTransactionByHash", params: [hash] });
+      if (this.pending !== pending || pending.hash !== hash) return;
+      if (!identifiedCall(tx, hash, pending.buyer) || BigInt(tx.nonce).toString() !== pending.nonce ||
+          receipt.from?.toLowerCase() !== pending.buyer || receipt.to?.toLowerCase() !== tx.to?.toLowerCase() ||
+          (tx.to === null && receipt.to !== null)) {
+        throw new Error("The receipt and transaction do not match the tracked purchase or its replacement. Tracking will continue.");
       }
+      const samePurchase = this.matchesPurchase(tx, pending);
+      const differentCall = !samePurchase && hash.toLowerCase() !== pending.originalHash?.toLowerCase();
+      if (!(pending.replacement ? differentCall : samePurchase)) throw new Error("The mined call differs from the tracked transaction. Tracking will continue.");
       const step = this.step;
       if (this.pending.replacement) {
         this.revokeSequence();
@@ -841,30 +863,26 @@ export class PurchaseQueue {
         // bought; for a random redeem, whatever the vault sent is what was bought.
         const expected = pending.includedTokenIds ?? step.tokenIds;
         const recipient = { buyer: pending.buyer, collection: this.collection };
-        let boughtTokenIds;
-        if (this.operatorMarket) {
-          if (!Array.isArray(receipt.logs)) throw new Error("The wallet has not returned the NFT transfer logs for this receipt yet.");
-          let from = null;
-          if (step.random) {
-            const { nftxRoutesFor } = await import(`./nftx-routes.js${new URL(import.meta.url).search}`);
-            if (this.pending !== pending || pending.hash !== hash) return;
-            const vault = nftxRoutesFor(1, this.collection, "buy").find(route => route.poolId === step.poolId && route.version === "v2" && route.legacy);
-            if (!vault) throw new Error("The reviewed vault for this random redemption could not be identified.");
-            from = vault.poolToken;
-          }
-          const arrived = receivedFromReceipt(receipt, { ...recipient, from });
-          boughtTokenIds = step.random ? arrived : expected.filter(id => arrived.includes(id));
-        } else if (pending.includedTokenIds) boughtTokenIds = boughtFromReceipt(receipt, { ...recipient, tokenIds: expected });
-        else boughtTokenIds = step.random ? receivedFromReceipt(receipt, recipient) : step.tokenIds;
+        if (!Array.isArray(receipt.logs)) throw new Error("The wallet has not returned the NFT transfer logs for this receipt yet.");
+        let from = null;
+        if (step.random) {
+          const { nftxRoutesFor } = await import(`./nftx-routes.js${new URL(import.meta.url).search}`);
+          if (this.pending !== pending || pending.hash !== hash) return;
+          const vault = nftxRoutesFor(1, this.collection, "buy").find(route => route.poolId === step.poolId && route.version === "v2" && route.legacy);
+          if (!vault) throw new Error("The reviewed vault for this random redemption could not be identified.");
+          from = vault.poolToken;
+        }
+        const arrived = receivedFromReceipt(receipt, { ...recipient, from });
+        const boughtTokenIds = step.random ? arrived : expected.filter(id => arrived.includes(id));
         const missed = expected.filter(id => !boughtTokenIds.includes(id));
-        const deliveryUnconfirmed = this.operatorMarket && (step.random ? boughtTokenIds.length !== step.random
-          : pending.includedTokenIds ? !boughtTokenIds.length : missed.length > 0);
+        const deliveryUnconfirmed = step.random ? boughtTokenIds.length !== step.random
+          : pending.includedTokenIds ? !boughtTokenIds.length : missed.length > 0;
         this.receipts.push({ hash, label: step.label, tokenIds: boughtTokenIds, blockNumber: receipt.blockNumber,
-          ...(this.operatorMarket && missed.length ? { undeliveredTokenIds: missed } : {}),
+          ...(missed.length ? { undeliveredTokenIds: missed } : {}),
           ...(deliveryUnconfirmed ? { deliveryUnconfirmed: true } : {}) });
         this.index += 1;
         this.pending = null;
-        if (deliveryUnconfirmed) this.revokeSequence();
+        if (deliveryUnconfirmed || !this.sequenceIsActive()) this.revokeSequence();
         this.phase = this.step ? "ready" : "complete";
         this.notice = this.step
           ? this.sequenceIsActive() ? "Purchase confirmed. Preparing the next wallet request…" : "Purchase confirmed. Review the remaining purchases to continue."
@@ -874,8 +892,7 @@ export class PurchaseQueue {
           : " The receipt shows no NFT reaching this wallet; check the transaction on Etherscan.";
         if (deliveryUnconfirmed) this.notice = "Transaction confirmed. The receipt could not verify delivery of " +
           (step.random ? "the reviewed NFT count" : missed.map(id => "#" + id).join(", ")) + ". Check transaction " + hash + " before another purchase.";
-        else if (missed.length && this.operatorMarket) this.notice += " The receipt shows no delivery of " + missed.map(id => "#" + id).join(", ") + ". Check the transaction before another purchase.";
-        else if (missed.length) this.notice += ` Not bought, its ${shownCurrency("ETH")} refunded: ${missed.map((id) => `#${id}`).join(", ")} (the listing had gone by the time the transaction ran). ${missed.length === 1 ? "It stays" : "They stay"} in your cart.`;
+        else if (missed.length) this.notice += " The receipt shows no delivery of " + missed.map(id => "#" + id).join(", ") + ". Check the transaction before another purchase.";
         try { this.persist(); } catch { this.notice += " Later purchases are paused. Keep this tab open; its saved state could not be updated."; }
         this.onSuccess({ ...step, tokenIds: boughtTokenIds, ...(deliveryUnconfirmed && step.random ? { random: Math.min(boughtTokenIds.length, step.random) } : {}) }, receipt);
         if (this.step && this.sequenceIsActive()) advance = this.consent;
@@ -901,7 +918,7 @@ export class PurchaseQueue {
     try {
       const saved = JSON.stringify({ version: 1, steps: this.steps, index: this.index, pending: this.pending, receipts: this.receipts });
       this.storage.setItem(this.storageKey, saved);
-      if (this.operatorMarket && this.pending && this.storage.getItem(this.storageKey) !== saved) throw new Error("Pending purchase was not saved.");
+      if (this.pending && this.storage.getItem(this.storageKey) !== saved) throw new Error("Pending purchase was not saved.");
     } catch {
       this.revokeSequence();
       throw new Error("This tab cannot save purchase progress. Allow session storage before sending a transaction.");

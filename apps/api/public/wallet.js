@@ -2,10 +2,8 @@
 //
 // Connecting shares an address with this page and nothing more: no signature
 // is asked for, nothing is sent to the server, and no transaction is built
-// here. A wallet is not touched until a visitor presses Connect. Having done
-// so once is remembered in this browser, so the next page can show the same
-// address without asking again; Disconnect forgets it and asks the wallet to
-// withdraw this site's permission.
+// here. Each page requires a Connect press. The chooser can show which wallet
+// the visitor last picked. Disconnect asks the wallet to withdraw permission.
 //
 // The cart's purchase review keeps its own explicit connection step.
 //
@@ -13,7 +11,7 @@
 // event with its name, icon and provider. Listening for those answers asks no
 // wallet for anything. With one wallet, Connect opens it; with several,
 // Connect lists them and the visitor picks one, which this browser remembers
-// for showing the connection again on the next page. With none, the wallet
+// as a hint on the next page. With none, the wallet
 // at window.ethereum is used, as before. Whatever follows the connection
 // (cart, listing, offers, sell, cancel) reads the chosen one through
 // wallet-provider.js.
@@ -211,10 +209,8 @@ export class WalletConnection {
  * they are checked here and escaped wherever they are shown.
  */
 export function discoverWallets(win, onChange = () => {}) {
-  // In the order announced. The first announcement of a uuid, and of a
-  // provider, wins; a later one that conflicts is ignored, so nothing can
-  // replace a wallet already listed. Two providers claiming the same rdns stay
-  // two entries: an rdns is self-reported, not proof of who a wallet is.
+  // Keep each distinct provider. Identifiers are self-reported, so collisions
+  // get separate chooser entries and a warning.
   const found = [];
   const announced = (event) => {
     const detail = event?.detail;
@@ -223,7 +219,14 @@ export function discoverWallets(win, onChange = () => {}) {
     const { uuid, name, rdns, icon } = info;
     if (typeof uuid !== "string" || !uuid || typeof name !== "string" || !name.trim() || typeof rdns !== "string" || !rdns) return;
     const kept = { uuid: uuid.slice(0, 100), name: name.trim().slice(0, 60), rdns: rdns.slice(0, 100), icon: typeof icon === "string" && icon.length <= MAX_ICON ? icon : "" };
-    if (found.some((wallet) => wallet.info.uuid === kept.uuid || wallet.provider === detail.provider)) return;
+    if (found.some((wallet) => wallet.provider === detail.provider)) return;
+    if (found.some(wallet => wallet.info.uuid === kept.uuid)) {
+      // Use a local key for selection when two extensions claim the same uuid.
+      let key = "duplicate-" + found.length;
+      while (found.some(wallet => wallet.info.uuid === key)) key += "-";
+      kept.uuid = key;
+      kept.duplicate = true;
+    }
     found.push({ info: kept, provider: detail.provider });
     onChange();
   };
@@ -237,25 +240,18 @@ export function discoverWallets(win, onChange = () => {}) {
 }
 
 /**
- * Which wallet the header uses before anyone presses Connect, and whether a
- * remembered connection may be shown again from it.
+ * Which provider a Connect press can select, and whether to open the chooser.
  * @param {{ announced: Array<{ info: { rdns: string }, provider: any }>, remembered?: string | null, fallback?: any }} options
  * `remembered` is the identifier (rdns) of the wallet last connected here; `fallback` is window.ethereum.
  * @returns {{ provider: any, wallet: any, choose: boolean, restore: boolean }}
- *   `choose`: Connect must list the wallets. `restore`: the provider is the one the visitor connected with.
+ *   `choose`: Connect must list the wallets. `restore`: always false on a new document.
  */
 export function selectWallet({ announced, remembered = null, fallback = null }) {
-  const matches = remembered ? announced.filter((wallet) => wallet.info.rdns === remembered) : [];
-  const choose = announced.length > 1;
-  if (matches.length === 1) return { provider: matches[0].provider, wallet: matches[0], choose, restore: true };
-  // Two providers claim the remembered rdns: neither is trusted to show the connection again.
-  if (matches.length > 1) return { provider: null, wallet: null, choose, restore: false };
-  if (announced.length === 1) return { provider: announced[0].provider, wallet: announced[0], choose, restore: !remembered };
-  // No wallet announced itself: the older window.ethereum, unless the visitor
-  // connected with an announced wallet that has since gone (or not yet answered).
-  if (!announced.length) return { provider: fallback ?? null, wallet: null, choose, restore: !remembered };
-  // Several, and the remembered one is not among them: nothing until the visitor picks.
-  return { provider: null, wallet: null, choose, restore: false };
+  // Announcements are self-reported, including uuid and rdns. Across documents
+  // there is no authenticated provider identity. Remember a display hint only.
+  const only = announced.length === 1 ? announced[0] : null;
+  return { provider: only?.provider ?? (!announced.length ? fallback : null), wallet: only,
+    choose: announced.length > 1, restore: false };
 }
 
 /** A wallet's icon, only as an inline image (the page's policy allows data: images and nothing from elsewhere). */
@@ -270,6 +266,8 @@ const iconOf = (icon) => (typeof icon === "string" && icon.length <= MAX_ICON &&
 export function walletChooser(choices, last = null) {
   // Wallets with the same name are numbered in the order they announced, so each can be told apart.
   const seen = new Map();
+  const ambiguous = choices.some(entry => entry.info.duplicate) || new Set(choices.map(entry => entry.info.name.toLowerCase())).size < choices.length ||
+    new Set(choices.map(entry => entry.info.rdns.toLowerCase())).size < choices.length;
   const named = choices.slice(0, MAX_WALLETS).map((choice) => {
     const n = (seen.get(choice.info.name) ?? 0) + 1;
     seen.set(choice.info.name, n);
@@ -280,6 +278,8 @@ export function walletChooser(choices, last = null) {
   const ordered = named.sort((a, b) => Number(b.info.rdns === lastOne) - Number(a.info.rdns === lastOne));
   const items = ordered.map(({ info, label }) => `<li><button class="btn wallet-choice" type="button" data-wallet-choose="${esc(info.uuid)}">${iconOf(info.icon)}<span>${esc(label)}</span>${info.rdns === lastOne ? '<span class="wallet-last">Last used</span>' : ""}</button></li>`).join("");
   return `<p class="wallet-line"><span>Choose a wallet</span></p>
+${ambiguous ? '<p class="wallet-notice" role="status">Two installed wallets claim the same name or identifier. Check your extensions before choosing.</p>' : ""}
+${choices.length >= MAX_WALLETS ? '<p class="wallet-notice">Only ten wallet announcements are shown. Disable unfamiliar wallet extensions and reload to see another wallet.</p>' : ""}
 <ul class="wallet-choices" aria-label="Wallets in this browser">${items}</ul>
 <p class="wallet-small">Connecting shares your address with this page. It does not sign or send anything.</p>`;
 }
@@ -299,10 +299,11 @@ export function walletMenu(state, { items = null, choices = null, last = null } 
   if (!state.account) return (choices?.length ? walletChooser(choices, last) : "") + (state.notice ? `<p class="wallet-notice" role="status">${esc(state.notice)}</p>` : "");
   const site = siteChain();
   const name = site === 1 ? "Ethereum" : `the ${chainOf(site)?.name ?? `chain ${site}`}`;
-  const network = state.chainId === site ? (site === 1 ? "Ethereum" : esc(chainOf(site)?.name ?? ""))
+  const paymentPage = typeof document !== "undefined" && document.body?.dataset?.dataPayment !== undefined;
+  const network = paymentPage ? `Chain ${esc(state.chainId ?? "unknown")}` : state.chainId === site ? (site === 1 ? "Ethereum" : esc(chainOf(site)?.name ?? ""))
     : `Another network${state.chainId ? ` (chain ${esc(state.chainId)})` : ""}. Everything here is on ${esc(name)}.`;
   return `<p class="wallet-line"><span>Connected</span><code>${esc(state.account)}</code></p>
-<p class="wallet-line"><span>Network</span><span${state.chainId === site ? "" : ' class="wallet-warn"'}>${network}</span></p>
+<p class="wallet-line"><span>Network</span><span${paymentPage || state.chainId === site ? "" : ' class="wallet-warn"'}>${network}</span></p>
 <div class="wallet-actions"><button class="btn" type="button" data-wallet-copy="${esc(state.account)}">Copy address</button><a class="btn" href="/w/${esc(state.account)}">My NFTs</a>${items ? `<a class="btn" href="${esc(items)}?owner=${esc(state.account)}">Your NFTs here</a>` : ""}<button class="btn" type="button" data-wallet-disconnect>Disconnect</button></div>
 <p class="wallet-small">Connecting shares your address with this page. It does not sign or send anything.</p>`;
 }
@@ -360,18 +361,12 @@ export function mountWallet(document, window) {
   Object.defineProperty(window, "hubWalletProvider", { configurable: true, get: () => wallet.provider });
   Object.defineProperty(window, "hubWalletSession", { configurable: true, get: () => (session.provider === wallet.provider ? session : { ...session, provider: wallet.provider }) });
   const selection = () => selectWallet({ announced: directory?.list() ?? [], remembered: lastChoice(), fallback: window.ethereum ?? null });
-  // Picks up the wallet to use while nobody is connected. A remembered
-  // connection is shown again only from the wallet it was made with.
+  // Update an open chooser when another provider announces itself.
   let mounted = false;
-  const restoreOnLoad = !document.querySelector('meta[name="wallet-restore"][content="off"]');
   const adopt = () => {
     if (!mounted) return;
     if (wallet.account || wallet.busy) return;
-    const before = wallet.provider;
-    const chosen = selection();
-    wallet.setProvider(chosen.provider);
     if (choosing) render(wallet);
-    if (restoreOnLoad && chosen.restore && wallet.provider && wallet.provider !== before) void wallet.restore();
   };
   /** @param {any} provider @param {string | null} rdns the announced wallet's identifier, or null for window.ethereum */
   const connectWith = async (provider, rdns) => {
@@ -421,7 +416,11 @@ export function mountWallet(document, window) {
     }
   });
   document.addEventListener("click", (event) => {
-    if (!menu.hidden && event.target instanceof Node && !menu.contains(event.target) && !button.contains(event.target)) open(false);
+    // Rendering the chooser replaces the label inside the clicked button. The
+    // event path still contains the original button after its span is detached.
+    const path = event.composedPath?.() ?? [];
+    if (!menu.hidden && event.target instanceof Node && !path.includes(menu) && !path.includes(button) &&
+      !menu.contains(event.target) && !button.contains(event.target)) open(false);
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !menu.hidden) {

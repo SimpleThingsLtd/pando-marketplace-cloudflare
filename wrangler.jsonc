@@ -26,7 +26,8 @@
   "images": { "binding": "IMAGES" },
   "ratelimits": [
     { "name": "CHAIN_READS", "namespace_id": "8101", "simple": { "limit": 60, "period": 60 } },
-    { "name": "WALLET_READS", "namespace_id": "8102", "simple": { "limit": 30, "period": 60 } }
+    { "name": "WALLET_READS", "namespace_id": "8102", "simple": { "limit": 30, "period": 60 } },
+    { "name": "MEDIA_READS", "namespace_id": "8103", "simple": { "limit": 300, "period": 60 } }
   ],
   "assets": { "binding": "ASSETS", "directory": "./examples/cloudflare-marketplace/.wrangler/operator-assets-current", "run_worker_first": true },
   // No Cron Trigger, on purpose. Once a scheduled run has executed on a new deployment, the first

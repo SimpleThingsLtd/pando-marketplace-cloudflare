@@ -1,8 +1,8 @@
 import { thinkers } from "../operator-ink/config.ts";
-import type { NativeOrder, NativeStore } from "../operator-ink/native-orders.ts";
+import type { NativeOrder, NativeBlobs } from "../operator-ink/native-orders.ts";
 
 const prefix = `native-orders/${thinkers.chainId}/${thinkers.address}/`;
-export function inkR2(bucket: R2Bucket): NativeStore {
+export function inkR2(bucket: R2Bucket): NativeBlobs {
   async function get(id: string) {
     const object = await bucket.get(prefix + id);
     return object ? object.json<NativeOrder>() : null;

@@ -79,7 +79,7 @@ function collections(settings) {
   return box;
 }
 
-function review(value) {
+function review(value, linked = false) {
   token.value = "";
   let settings;
   try { settings = decodeSettings(value); }
@@ -100,13 +100,17 @@ function review(value) {
     row.append(item("dt", label), value);
     terms.append(row);
   }
+  term("Settings source", linked ? "From the link you opened. Check the recipient and permissions before storing." : "Pasted on this page");
   term("Marketplace fee", `${settings.feeBps / 100}%`);
-  term("Your fee wallet", settings.feeRecipient ? item("code", getAddress(settings.feeRecipient)) : "None", true);
+  term("Fee recipient", settings.feeRecipient ? item("code", getAddress(settings.feeRecipient)) : "None", true);
   term(settings.collections.length > 1 ? `Collections (${settings.collections.length})` : "Collections", collections(settings), true);
   term("Site name", item("bdi", settings.siteName));
   term("Chain", settings.chainId === 1 ? "Ethereum (1)" : settings.chainId === 57073 ? "Ink (57073)"
     : `${chainOf(settings.chainId)?.name ?? "Chain"} (${settings.chainId})${isTestnet(settings.chainId) ? ". Tokens on it have no real value." : ""}`);
   term("Venues", settings.venues.map(venue => venues[venue]).join(", "));
+  term("Share OpenSea data through the public API", settings.shareOpenSeaData ? "On" : "Off");
+  term("Show OpenSea price comparisons", settings.openSeaComparisons ? "On" : "Off");
+  term("Operator declares written OpenSea commercial permission", settings.openSeaCommercialUse ? "Yes" : "No");
   term("Default theme", settings.theme === "dark" ? "Dark" : "Light");
   term("Design", designText(settings.design));
   term("Data provider", settings.dataOrigin ? item("code", settings.dataOrigin) : "None");
@@ -124,7 +128,7 @@ function fromLink() {
   history.replaceState(null, "", location.pathname);
   if (input && !submitting) {
     show("enter");
-    review(value);
+    review(value, true);
   }
 }
 

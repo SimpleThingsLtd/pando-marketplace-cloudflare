@@ -30,11 +30,8 @@
 //   meaning true, the contract says it has royalties and did not answer:
 //   retry, never "none". Otherwise (it failed, returned false, or returned
 //   anything else): no royalty.
-// - Never a hold for any of that: only a complete, implausible answer holds.
-// - A complete answer that is implausible (more than 10% of the price, or an
-//   amount with no recipient): the Hub holds the collection, building no
-//   orders on it until someone has looked (GET and DELETE
-//   /v1/internal/collections/:chainId/:collection/royalty-hold, and /ops).
+// - An implausible royalty refuses this order at this price. Another token
+//   or price on the same collection receives its own check.
 //
 // Orders already signed are checked against the contract for as long as they
 // stand, whatever the switch says now (recheckSignedRoyalty).
@@ -225,20 +222,17 @@ export interface SignedRoyalty { recipient: Address; amountWei: bigint }
 /**
  * The creator royalty an order for this token at this price must pay: null
  * when royalties are switched off or the collection reports none. Throws
- * `deny(message)` while the collection is held, and holds it on an
- * implausible answer; throws PurchaseUnavailable (a retry) when the read fails.
+ * `deny(message)` on an implausible answer for this particular order; throws PurchaseUnavailable (a retry) when the read fails.
  */
 export async function creatorRoyalty(
   env: Env, record: CollectionRecord, tokenId: bigint, priceWei: bigint, blockNumber: bigint | undefined, deny: (message: string) => never,
 ): Promise<SignedRoyalty | null> {
   if (!royaltiesEnabled(env)) return null;
-  const held = await royaltyHold(env, record);
-  if (held) deny(heldMessage(record, held));
   const answer = await readRoyalty(rpcUrl(env, record.chainId), record.address, tokenId, priceWei, blockNumber, readRetryFetch(record.chainId));
   return royaltyFrom(env, record, tokenId, priceWei, blockNumber, answer, deny);
 }
 
-/** Turns an answer into the line an order must carry, holding the collection or asking for a retry where it must. */
+/** Turns an answer into the line an order must carry, rejecting this order or asking for a retry. */
 export async function royaltyFrom(
   env: Env, record: CollectionRecord, tokenId: bigint, priceWei: bigint, blockNumber: bigint | undefined, answer: RoyaltyAnswer, deny: (message: string) => never,
 ): Promise<SignedRoyalty | null> {
@@ -247,13 +241,8 @@ export async function royaltyFrom(
     case "royalty": return { recipient: answer.recipient, amountWei: answer.amountWei };
     case "unavailable":
       throw new PurchaseUnavailable("The collection's creator royalty could not be read just now, so nothing was built. Try again in a moment.");
-    case "implausible": {
-      const hold: RoyaltyHold = { reason: answer.reason, tokenId: tokenId.toString(), priceWei: priceWei.toString(), blockNumber: blockNumber?.toString() ?? null, at: Date.now() };
-      await bookOf(env, record).setNote(HOLD_NOTE, JSON.stringify(hold));
-      // One line an operator can search the Worker's logs for.
-      console.log(JSON.stringify({ event: "royalty_hold", chainId: record.chainId, collection: record.address.toLowerCase(), name: record.name, ...hold }));
-      return deny(heldMessage(record, hold));
-    }
+    case "implausible":
+      return deny(`The creator royalty for #${tokenId} at this price was refused: ${answer.reason}.`);
   }
 }
 
@@ -280,7 +269,7 @@ export function signedRoyaltyOf(payload: unknown): { royalty: SignedRoyalty | nu
  * signed creator line, same amount and same recipient. The switch does not
  * enter into it: it governs orders built from now on, not what a signed
  * order owes. Throws `deny(differs(now))` on a difference, PurchaseUnavailable
- * (a retry) when the read fails, and holds the collection on an implausible
+ * (a retry) when the read fails, and refuses this order on an implausible
  * answer. Orders signed without reading royalties are not checked.
  */
 export async function recheckSignedRoyalty(

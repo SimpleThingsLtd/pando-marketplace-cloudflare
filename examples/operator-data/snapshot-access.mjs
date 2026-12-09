@@ -151,7 +151,7 @@ function exactRange(body, head, startBlock) {
 
 export async function relaySnapshotAccess({
   mode, head, cursor, number, address, kind, chainId, provider, collectionUrl, signature, store, storage,
-  fetchProvider, capabilities, fingerprint, limitedJson, preparePage, conflict, json,
+  policy, fetchProvider, capabilities, fingerprint, limitedJson, preparePage, conflict, json,
 }) {
   const blocked = (code, error, status = 409, headers, access) => json({ code, error, ...(access && { access }) }, status, headers);
   const pending = headers => blocked('access_pending', 'Retry the same signed authorization to recover snapshot access.', 409, headers);
@@ -288,7 +288,7 @@ export async function relaySnapshotAccess({
       const response = await retrieve(resource);
       const challenge = response.headers.get('Payment-Required');
       if (response.status !== 402 || !challenge || challenge.length > 16384) throw new Error('Invalid payment challenge');
-      const quote = reviewChallenge(challenge, resource);
+      const quote = reviewChallenge(challenge, resource, policy);
       if (snapshotAccessCapability(quote.terms.extra)?.maxPages !== available.maxPages) throw new Error('Invalid snapshot access terms');
       const offer = { head, startBlock, page: requestedPage, cursor, source, previousSource: manifest?.source ?? null,
         ...(vaults && { vaults }), maxPages: available.maxPages, terms: termsOf(quote.terms) };
@@ -309,7 +309,7 @@ export async function relaySnapshotAccess({
       const current = await retrieve(resource);
       const challenge = current.headers.get('Payment-Required');
       if (current.status !== 402 || !challenge || challenge.length > 16384 ||
-          JSON.stringify(termsOf(reviewChallenge(challenge, resource).terms)) !== JSON.stringify(quote.terms)) return conflict();
+          JSON.stringify(termsOf(reviewChallenge(challenge, resource, policy).terms)) !== JSON.stringify(quote.terms)) return conflict();
       const { offer, ...grantHistory } = value;
       reserved = { ...quote, attempt, ...(value.grant && { prior: grantHistory }) };
     }

@@ -1,5 +1,5 @@
 import { shownCurrency } from "./chains.js";
-import { collectionPaths, fmtEth, onOneCollectionSite, orderAlertsMarkup } from "./render.js";
+const { collectionPaths, fmtEth, onOneCollectionSite, orderAlertsMarkup } = await import(`./render.js${new URL(import.meta.url).search}`);
 
 function priceAlert(listing, slug) {
   if (listing.sellerWei == null || listing.offerWei == null || BigInt(listing.offerWei) <= BigInt(listing.sellerWei)) return [];

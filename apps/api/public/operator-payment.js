@@ -1,3 +1,4 @@
+import { pinWallet } from "./wallet-provider.js";
 // The operator pays for one data request. The server receives only an expiring x402 authorization.
 const networks = new Map([
   ['eip155:84532', { chain: 84532, label: 'Base Sepolia (test)', asset: '0x036cbd53842c5426634e7929541ec2318f3dcf7e', name: 'USDC' }],
@@ -9,11 +10,7 @@ const transferFields = [['from','address'], ['to','address'], ['value','uint256'
 const fields = list => list.map(([name, type]) => ({ name, type }));
 const decodeHeader = value => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(value), c => c.charCodeAt(0))));
 
-export function reviewChallenge(encoded, resource) {
-  const declaration = decodeHeader(encoded);
-  if (declaration.x402Version !== 2 || declaration.resource?.url !== resource ||
-      declaration.accepts?.length !== 1 || Object.keys(declaration.extensions ?? {}).length) throw new Error('Unexpected x402 resource or terms.');
-  const terms = declaration.accepts[0];
+function exactPayment(terms, resource) {
   const network = networks.get(terms?.network);
   if (!network || terms.scheme !== 'exact' || terms.asset?.toLowerCase() !== network.asset ||
       terms.extra?.name !== network.name || terms.extra.version !== '2' || ![undefined,'eip3009'].includes(terms.extra.assetTransferMethod) ||
@@ -28,17 +25,51 @@ export function reviewChallenge(encoded, resource) {
   return { resource, terms, network, displayAmount };
 }
 
-export async function signPayment(quote, wallet) {
+export function withinPaymentPolicy({ resource, terms }, policy) {
+  return Boolean(policy && new URL(resource).origin === policy.origin && terms.network === policy.network &&
+    terms.payTo.toLowerCase() === policy.payTo?.toLowerCase() && /^[1-9]\d{0,17}$/.test(policy.maxAmount ?? '') &&
+    BigInt(terms.amount) <= BigInt(policy.maxAmount));
+}
+
+export function reviewChallenge(encoded, resource, policy) {
+  const declaration = decodeHeader(encoded);
+  if (declaration.x402Version !== 2 || declaration.resource?.url !== resource ||
+      declaration.accepts?.length !== 1 || Object.keys(declaration.extensions ?? {}).length) throw new Error('Unexpected x402 resource or terms.');
+  const quote = exactPayment(declaration.accepts[0], resource);
+  if (!withinPaymentPolicy(quote, policy)) throw new Error('The payment differs from the provider, recipient, network or spending limit configured in your hosting dashboard.');
+  return quote;
+}
+
+export function readSignedPayment(encoded, resource) {
+  const signed = decodeHeader(encoded);
+  if (signed.x402Version !== 2 || signed.resource?.url !== resource || Object.keys(signed.extensions ?? {}).length) {
+    throw new Error('The signed payment is for a different resource or protocol.');
+  }
+  const quote = exactPayment(signed.accepted, resource);
+  const { authorization, signature } = signed.payload;
+  if (Object.keys(signed.payload).length !== 2 || !/^0x[0-9a-f]{130}$/i.test(signature) ||
+      !address.test(authorization?.from) || authorization.to?.toLowerCase() !== quote.terms.payTo.toLowerCase() ||
+      authorization.value !== quote.terms.amount || authorization.validAfter !== '0' ||
+      typeof authorization.validBefore !== 'string' || !/^[1-9]\d{0,11}$/.test(authorization.validBefore) ||
+      !/^0x[0-9a-f]{64}$/i.test(authorization.nonce)) throw new Error('The signed USDC authorization differs from its payment terms.');
+  return { ...quote, authorization, signature };
+}
+
+export function paymentTypedData(network, authorization) {
+  return { primaryType: 'TransferWithAuthorization', types: { EIP712Domain: fields(domainFields), TransferWithAuthorization: fields(transferFields) },
+    domain: { name: network.name, version: '2', chainId: network.chain, verifyingContract: network.asset }, message: authorization };
+}
+
+export async function signPayment(quote, wallet, reviewedAccount) {
   if (!wallet?.request) throw new Error('Choose an installed wallet.');
   const { terms, network } = quote;
-  const [account] = await wallet.request({ method: 'eth_requestAccounts' });
-  if (!address.test(account)) throw new Error('Choose a paying account.');
+  const [account] = await wallet.request({ method: 'eth_accounts' });
+  if (!address.test(account) || account.toLowerCase() !== reviewedAccount?.toLowerCase()) throw new Error('The paying account changed. Review the price again.');
   if (Number(await wallet.request({ method: 'eth_chainId' })) !== network.chain) throw new Error('Switch your wallet to ' + network.label + ' and try again.');
   const nonce = '0x' + Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
   const authorization = { from: account, to: terms.payTo, value: terms.amount, validAfter: '0',
     validBefore: String(Math.floor(Date.now() / 1000) + terms.maxTimeoutSeconds), nonce };
-  const typed = { primaryType: 'TransferWithAuthorization', types: { EIP712Domain: fields(domainFields), TransferWithAuthorization: fields(transferFields) },
-    domain: { name: network.name, version: '2', chainId: network.chain, verifyingContract: network.asset }, message: authorization };
+  const typed = paymentTypedData(network, authorization);
   const signature = await wallet.request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typed)] });
   if (!/^0x[0-9a-f]{130}$/i.test(signature)) throw new Error('The wallet returned an unsupported signature.');
   const payload = { x402Version: 2, resource: { url: quote.resource }, accepted: terms, payload: { authorization, signature } };
@@ -96,9 +127,7 @@ function tabPurchases() {
           if (purchase.action === 'activate' || !purchase.receipt || purchase.signature || purchase.page.collection !== purchase.asset ||
               purchase.page.chainId !== (purchase.chainId ?? 1) || !Array.isArray(purchase.page.data)) throw new Error();
         } else {
-          const signed = decodeHeader(purchase.signature);
-          const auth = signed.payload.authorization;
-          if (signed.resource.url !== resourceUrl(purchase) || !address.test(auth.from) || !/^\d{1,12}$/.test(auth.validBefore)) throw new Error();
+          readSignedPayment(purchase.signature, resourceUrl(purchase));
         }
         entries.set(key, { purchase, saved: true });
       } catch { entries.set(key, { saved: true }); }
@@ -126,27 +155,26 @@ function tabPurchases() {
 }
 
 function mount(root) {
+  document.body.dataset.dataPayment = "";
+  const policy = { origin: root.dataset.origin, network: root.dataset.payNetwork, payTo: root.dataset.payTo, maxAmount: root.dataset.maxAmount };
   const chainId = Number(root.dataset.chainId ?? 1);
   if (![1, 57073].includes(chainId)) return;
   const byId = id => document.getElementById(id);
   const token = byId('token'), collection = byId('collection'), state = byId('state');
   const check = byId('check'), next = byId('next'), pay = byId('pay'), review = byId('review');
   const refresh = byId('refresh'), payPublish = byId('pay-publish');
-  const published = byId('published'), walletSelect = byId('wallet'), kindSelect = byId('kind');
+  const published = byId('published'), kindSelect = byId('kind');
   const priceAccess = byId('snapshot-price'), importAccess = byId('snapshot-import');
   const newerAccess = byId('snapshot-newer'), pauseAccess = byId('snapshot-pause'), accessState = byId('snapshot-state');
   let snapshotTerms = null, providerStart = null, paused = false;
   const purchases = tabPurchases();
-  const wallets = new Map();
   let pending = null, nextAction = null, imports = null, providerHead = null, busy = false;
-  function addWallet(id, name, provider) {
-    if (!provider?.request || wallets.has(id)) return;
-    wallets.set(id, provider);
-    walletSelect.add(new Option(name, id));
-  }
-  window.addEventListener('eip6963:announceProvider', event => {
-    const { info, provider } = event.detail ?? {};
-    if (typeof info?.uuid === 'string' && typeof info.name === 'string') addWallet(info.uuid, info.name, provider);
+  window.addEventListener('hub:wallet', () => {
+    if (pending && (window.hubWalletSession?.epoch !== pending.epoch)) {
+      pending = null;
+      review.hidden = true;
+      state.textContent = 'The paying wallet changed. Check the price again.';
+    }
   });
   function reset() {
     priceAccess.hidden = newerAccess.hidden = importAccess.hidden = pauseAccess.hidden = accessState.hidden = true;
@@ -167,7 +195,7 @@ function mount(root) {
   async function run(action) {
     if (busy || !action) return;
     busy = true;
-    const controls = [check, next, refresh, priceAccess, newerAccess, importAccess, pay, payPublish, token, collection, walletSelect, kindSelect, byId('purchases')];
+    const controls = [check, next, refresh, priceAccess, newerAccess, importAccess, pay, payPublish, token, collection, kindSelect, byId('purchases')];
     for (const element of controls) element.disabled = true;
     try { await action(); }
     catch (error) { state.textContent = error.message || 'Request failed.'; }
@@ -429,7 +457,9 @@ function mount(root) {
         if (purchase.page) {
           add('p', 'Finalized through block ' + purchase.page.indexedThrough + '. Publishing this saved page is free.');
         } else {
-          const auth = decodeHeader(purchase.signature).payload.authorization;
+          const signed = readSignedPayment(purchase.signature, resourceUrl(purchase));
+          const auth = signed.authorization;
+          add('p', signed.displayAmount + ' on ' + signed.network.label + ' to ' + auth.to + '.');
           add('p', 'Paying wallet ' + auth.from + '. Authorization deadline ' + new Date(Number(auth.validBefore) * 1000).toISOString() +
             '. A retry before expiry can complete this payment. A recorded result can be recovered for 24 hours after settlement or confirmed reconciliation.');
         }
@@ -497,6 +527,7 @@ function mount(root) {
     }
     if (!response.ok) {
       if (response.status === 401) throw new Error('Replace the marketplace admin token above and retry.');
+      if (body.code === 'payment_policy' || body.code === 'invalid_authorization') throw new Error(body.error);
       if (!purchase.page && body.paymentOutcome === 'no-charge') {
         if (purchase.receipt) throw new Error('The provider’s result conflicts with the saved settlement receipt. Keep this purchase and contact the provider to reconcile it.');
         throw new Error('The provider confirmed this purchase incurred no charge. Choose Clear this purchase, then Check collection for a new price.');
@@ -571,7 +602,7 @@ function mount(root) {
     const response = await call(action, purchase);
     const body = await response.json();
     if (response.status === 402 && payable(action)) {
-      const quote = reviewChallenge(response.headers.get('Payment-Required'), resourceUrl(purchase));
+      const quote = reviewChallenge(response.headers.get('Payment-Required'), resourceUrl(purchase), policy);
       const quotedStart = quote.terms.extra.indexStartBlock;
       if (action === 'activate' && quotedStart !== undefined &&
           (!Number.isSafeInteger(quotedStart) || quotedStart < 1 || quotedStart !== startBlock)) {
@@ -584,11 +615,17 @@ function mount(root) {
           throw new Error('Snapshot access terms changed. Check collection again for the current page allowance and price.');
         }
       }
-      pending = { purchase, quote };
+      const session = window.hubWalletSession;
+      if (!session?.account) throw new Error('Connect your paying wallet, then request the price again.');
+      const wallet = pinWallet(window);
+      const accounts = await wallet.request({ method: 'eth_accounts' });
+      if (!address.test(accounts?.[0]) || accounts[0].toLowerCase() !== session.account.toLowerCase() ||
+          Number(await wallet.request({ method: 'eth_chainId' })) !== quote.network.chain) throw new Error('Choose the paying account on ' + quote.network.label + ' and check the price again.');
+      pending = { purchase, quote, wallet, account: session.account, epoch: session.epoch };
       const details = byId('terms');
       details.replaceChildren();
       const terms = [['Purchase', purchaseLabel(purchase)], [accessTerms ? 'Total one-time price' : action === 'activate' ? 'Amount' : 'Price for this page', quote.displayAmount],
-        ['Payment network', quote.network.label], ['Recipient', quote.terms.payTo],
+        ['Paying account', session.account], ['Payment network', quote.network.label], ['Recipient', quote.terms.payTo],
         ['Collection network', chainId === 57073 ? 'Ink mainnet' : 'Ethereum mainnet'], ['Collection', purchase.asset], ['Data provider', purchase.provider]];
       if (action === inventoryKind) terms.push(['Coverage', vaultCoverage]);
       payPublish.hidden = action === 'activate' || Boolean(accessTerms);
@@ -607,8 +644,6 @@ function mount(root) {
         const term = document.createElement('dt'), description = document.createElement('dd');
         term.textContent = label; description.textContent = value; details.append(term, description);
       }
-      window.dispatchEvent(new Event('eip6963:requestProvider'));
-      if (!wallets.size && window.ethereum) addWallet('browser', 'Browser wallet', window.ethereum);
       review.hidden = false;
       return;
     }
@@ -619,8 +654,8 @@ function mount(root) {
   next.addEventListener('click', () => run(nextAction));
   async function authorize(publishOnSuccess) {
     if (!pending) return;
-    const { purchase, quote } = pending;
-    const signature = await signPayment(quote, wallets.get(walletSelect.value));
+    const { purchase, quote, wallet, account } = pending;
+    const signature = await signPayment(quote, wallet, account);
     pending = null;
     review.hidden = true;
     const signed = { ...purchase, signature };

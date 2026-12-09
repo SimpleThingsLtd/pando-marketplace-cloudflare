@@ -1,3 +1,4 @@
+import { pageBoot } from "./page-context.js";
 // Search reads the registry and catalogue. Actions reuse controls already on the page.
 import { shownCurrency } from "./chains.js";
 import { usesOrderBooks } from "./chains.js";
@@ -70,13 +71,13 @@ export function tokenFilterUrl(href, id) {
 }
 
 export function mount() {
+  const boot = pageBoot(document);
   // Pando names itself in the dialog; an operator's site does not.
   document.body.insertAdjacentHTML("beforeend", document.body.dataset.operatorMarket === undefined ? searchDialog.replace('aria-label="Search"', 'aria-label="Search Pando"') : searchDialog);
   const dialog = document.querySelector(".palette");
   const input = dialog.querySelector("input");
   const list = dialog.querySelector("[role=listbox]");
   const status = dialog.querySelector("[role=status]");
-  const boot = JSON.parse(document.getElementById("boot")?.textContent || "null");
   const collection = ["catalogue", "collection"].includes(document.body.dataset.page) && boot;
   const base = collection && `/v1/collections/${boot.chainId}/${boot.address}`;
   const key = "pando:recent-searches";

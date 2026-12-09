@@ -11,7 +11,7 @@
 // - Cannot fill now (the NFT moved, an approval, the WETH or the allowance is
 //   gone): suspended. The row moves to `suspended_orders`, with its reason,
 //   so no read of `orders` (depth, items, the floor, the best offer) sees it,
-//   and no existing query changes. It moves back when it passes again.
+//   and the maker must cancel it before issuing a replacement.
 //
 // This file holds the one rule for what happens to a Hub order, used by the
 // health pass, confirm-cancel, a purchase quote and an offer's acceptance
@@ -30,6 +30,7 @@
 // Multicall3 (0xcA11bde05977b3631167028862be2a173976CA11) is already used for
 // the book's catalogue and media reads. It is read with eth_call only.
 
+import { previousFeeWallet } from "./listings.ts";
 import { orderClient, wrappedEtherOf } from "./chain.ts";
 import { usesOrderBooks } from "../public/chains.js";
 import { offerQuantity, OPENSEA_CONDUIT_ADDRESS, SEAPORT_ADDRESS, WETH_ADDRESS, type Depth, type HubEvent, type OrderComponentsJson } from "@hub/shared";
@@ -107,14 +108,19 @@ export function initOrderHealth(sql: SqlStorage) {
   if (!sql.exec<{ name: string }>("PRAGMA table_info(hub_order_state)").toArray().some(c => c.name === "fill_terms")) {
     sql.exec("ALTER TABLE hub_order_state ADD COLUMN fill_terms TEXT");
   }
+  if (!sql.exec<{ name: string }>("PRAGMA table_info(hub_order_state)").toArray().some(c => c.name === "needs_cancel")) {
+    sql.exec("ALTER TABLE hub_order_state ADD COLUMN needs_cancel INTEGER NOT NULL DEFAULT 0");
+    sql.exec("UPDATE hub_order_state SET needs_cancel = 1 WHERE state = 'suspended'");
+  }
   sql.exec("CREATE INDEX IF NOT EXISTS filled_bids_by_maker ON hub_order_state(filled_bid_maker) WHERE filled_bid_maker IS NOT NULL");
   // Orders on the book before the state table existed start at revision 1, with no baseline.
   const now = Date.now();
   sql.exec("INSERT OR IGNORE INTO hub_order_state (id, state, revision, expires_at, changed_at) SELECT id, 'live', 1, expires_at, ? FROM orders WHERE source = 'native'", now);
-  sql.exec("INSERT OR IGNORE INTO hub_order_state (id, state, revision, reason, expires_at, changed_at) SELECT id, 'suspended', 1, reason, expires_at, ? FROM suspended_orders", now);
+  sql.exec("INSERT OR IGNORE INTO hub_order_state (id, state, revision, reason, expires_at, changed_at, needs_cancel) SELECT id, 'suspended', 1, reason, expires_at, ?, 1 FROM suspended_orders", now);
 }
 
 export type HubOrderState = {
+  needsCancel: boolean;
   state: "live" | "suspended" | "gone"; revision: number; reason: string | null; expiresAt: number | null;
   /** The block its admission was simulated at, moved forward by each read that changed its state. */
   baselineBlock: number | null;
@@ -124,10 +130,10 @@ export type HubOrderState = {
 
 /** A Hub order's state, or null when the book holds none (absent). */
 export function hubOrderState(sql: SqlStorage, id: string): HubOrderState | null {
-  const r = sql.exec<{ state: HubOrderState["state"]; revision: number; reason: string | null; expires_at: number | null; baseline_block: number | null; pending_reason: HubOrderState["pendingReason"]; pending_block: number | null }>(
-    "SELECT state, revision, reason, expires_at, baseline_block, pending_reason, pending_block FROM hub_order_state WHERE id = ?", id,
+  const r = sql.exec<{ state: HubOrderState["state"]; revision: number; reason: string | null; expires_at: number | null; baseline_block: number | null; pending_reason: HubOrderState["pendingReason"]; pending_block: number | null; needs_cancel: number }>(
+    "SELECT state, revision, reason, expires_at, baseline_block, pending_reason, pending_block, needs_cancel FROM hub_order_state WHERE id = ?", id,
   ).toArray()[0];
-  return r ? { state: r.state, revision: r.revision, reason: r.reason, expiresAt: r.expires_at, baselineBlock: r.baseline_block, pendingReason: r.pending_reason, pendingBlock: r.pending_block } : null;
+  return r ? { needsCancel: Boolean(r.needs_cancel), state: r.state, revision: r.revision, reason: r.reason, expiresAt: r.expires_at, baselineBlock: r.baseline_block, pendingReason: r.pending_reason, pendingBlock: r.pending_block } : null;
 }
 
 /** One transition: the state, a bumped revision, and (when the read knew its block) a baseline moved forward. */
@@ -209,19 +215,21 @@ export type HealthChain = {
   multicall: (args: { contracts: readonly { address: Address; abi: typeof healthAbi; functionName: string; args: readonly unknown[] }[]; allowFailure: true; multicallAddress: Address; batchSize?: number; blockTag?: typeof FINALIZED }) => Promise<{ status: "success" | "failure"; result?: unknown; error?: unknown }[]>;
 };
 
+export const CANCEL_BEFORE_RELISTING =
+  "This signed order stays hidden here. Cancel it on Seaport before placing a replacement. Anyone who already has its signature may still fill it on chain.";
 export const LISTING_MOVED =
-  "The NFT has left the wallet that listed it, so this listing cannot fill. It is still signed: it becomes fillable again if the NFT comes back to that wallet before it expires. Cancel it to prevent that.";
+  "The NFT has left the wallet that listed it. The site keeps the listing hidden. Anyone holding its signature can fill it on Seaport if the NFT comes back before expiry. Cancel it before relisting.";
 export const LISTING_UNAPPROVED =
-  "The approval for Seaport (through OpenSea's conduit) to move this NFT is gone, so this listing cannot fill. It is still signed: it fills again if the approval comes back before it expires. Cancel it to prevent that.";
+  "The approval for OpenSea's conduit to move this NFT was withdrawn. The site keeps the listing hidden. Cancel it on Seaport before approving the NFT again.";
 export const OFFER_NO_WETH =
-  "The wallet no longer has the WETH for this offer, so it cannot be accepted. It is still signed: it can be accepted again if the WETH comes back before it expires. Cancel it to prevent that.";
+  "The wallet no longer has the WETH for this offer. The site keeps the offer hidden. Anyone holding its signature can fill it on Seaport if funds return before expiry. Cancel it before funding a new offer.";
 export const LISTING_GONE =
   "This NFT no longer exists or cannot be read on chain (its ownerOf reverts), so this listing cannot fill. It is still signed. Cancel it to be sure it can never fill.";
 /** The first sighting of terminal evidence: hidden at once, removed for good only once confirmed. */
 export const confirmingReason = (reason: "cancelled" | "filled", side: "ask" | "bid") =>
-  `This ${side === "ask" ? "listing" : "offer"} appears ${reason} on chain and is being confirmed. It is out of the book now, and will be removed for good once that block is finalized (usually 13 to 20 minutes); if finalized state shows it is not ${reason}, it comes back.`;
+  `This ${side === "ask" ? "listing" : "offer"} appears ${reason} on chain and is being confirmed. It is hidden while the site waits for finalized chain state, usually 13 to 20 minutes.`;
 export const OFFER_NO_ALLOWANCE =
-  "The WETH allowance for Seaport (through OpenSea's conduit) is below this offer, so it cannot be accepted. It is still signed: it can be accepted again if the allowance comes back before it expires. Cancel it to prevent that.";
+  "The WETH allowance for OpenSea's conduit is below this offer. The site keeps the offer hidden. Cancel it on Seaport before raising the allowance.";
 
 /** Orders per multicall. Each chunk is its own request, and a chunk that fails leaves only its own orders unknown. */
 export const ORDERS_PER_CHUNK = 50;
@@ -340,9 +348,9 @@ const validBlock = (block: unknown): block is number => typeof block === "number
 /**
  * Applies verdicts to the book's tables, by the state machine in the record.
  * A tip read can only hide an order: terminal evidence makes it confirming,
- * a non-terminal problem suspends it, a healthy read restores a plainly
- * suspended order. A confirming order is decided only by a finalized read:
- * terminal evidence makes it gone, healthy evidence restores it, a
+ * a non-terminal problem suspends it until cancellation or expiry. A
+ * confirming order is decided only by a finalized read:
+ * terminal evidence makes it gone, healthy evidence restores a previously live order, a
  * non-terminal problem leaves it plainly suspended. Every state-changing
  * write needs a valid block at or after the baseline and the order's current
  * revision; expiry alone needs neither. Returns what changed, which verdicts
@@ -389,15 +397,17 @@ export function applyHealthVerdicts(sql: SqlStorage, verdicts: HealthVerdict[], 
       // Undoing the terminal sighting needs finalized evidence from at or after it.
       if (current.pendingBlock !== null && v.block < current.pendingBlock) { changed.awaiting.push(v.id); continue; }
       changed.clearedPending.push(v.id);
-      if (v.state === "ok") {
+      if (v.state === "ok" && !current.needsCancel) {
         sql.exec(`INSERT OR REPLACE INTO orders (${COLUMNS}) SELECT ${COLUMNS} FROM suspended_orders WHERE id = ?`, v.id);
         sql.exec("DELETE FROM suspended_orders WHERE id = ?", v.id);
         setState(sql, v.id, "live", null, now, { block: v.block });
         changed.restored.push(v.id);
         recordRemaining(sql, v);
       } else {
-        sql.exec("UPDATE suspended_orders SET reason = ? WHERE id = ?", v.reason, v.id);
-        setState(sql, v.id, "suspended", v.reason, now, { block: v.block });
+        const reason = v.state === "ok" ? CANCEL_BEFORE_RELISTING : v.reason;
+        sql.exec("UPDATE suspended_orders SET reason = ? WHERE id = ?", reason, v.id);
+        sql.exec("UPDATE hub_order_state SET needs_cancel = 1 WHERE id = ?", v.id);
+        setState(sql, v.id, "suspended", reason, now, { block: v.block });
       }
       continue;
     }
@@ -417,6 +427,7 @@ export function applyHealthVerdicts(sql: SqlStorage, verdicts: HealthVerdict[], 
       continue;
     }
     if (v.state === "suspend") {
+      if (!current.needsCancel) sql.exec("UPDATE hub_order_state SET needs_cancel = 1 WHERE id = ?", v.id);
       if (current.state === "live") {
         sql.exec(`INSERT OR REPLACE INTO suspended_orders (${COLUMNS}, reason, suspended_at) SELECT ${COLUMNS}, ?, ? FROM orders WHERE id = ?`, v.reason, now, v.id);
         sql.exec("DELETE FROM orders WHERE id = ?", v.id);
@@ -426,11 +437,9 @@ export function applyHealthVerdicts(sql: SqlStorage, verdicts: HealthVerdict[], 
         sql.exec("UPDATE suspended_orders SET reason = ? WHERE id = ?", v.reason, v.id);
         setState(sql, v.id, "suspended", v.reason, now, { block: v.block });
       }
-    } else if (current.state === "suspended") {
-      sql.exec(`INSERT OR REPLACE INTO orders (${COLUMNS}) SELECT ${COLUMNS} FROM suspended_orders WHERE id = ?`, v.id);
-      sql.exec("DELETE FROM suspended_orders WHERE id = ?", v.id);
-      setState(sql, v.id, "live", null, now, { block: v.block });
-      changed.restored.push(v.id);
+    } else if (current.state === "suspended" && current.reason !== CANCEL_BEFORE_RELISTING) {
+      sql.exec("UPDATE suspended_orders SET reason = ? WHERE id = ?", CANCEL_BEFORE_RELISTING, v.id);
+      setState(sql, v.id, "suspended", CANCEL_BEFORE_RELISTING, now, { block: v.block });
     }
     if (v.state === "ok") recordRemaining(sql, v);
   }
@@ -660,6 +669,20 @@ async function readHealthPass(sql: SqlStorage, env: Env, config: { chainId: numb
     verdicts.push(...result);
     finalChecked += chunk.length;
   }
+  if (env.SUSPEND_PAST_FEE_LISTINGS === "true") {
+    const rows = new Map(candidates.map(row => [row.id, row]));
+    for (const [i, v] of verdicts.entries()) {
+      if (v.state !== "ok") continue;
+      const row = rows.get(v.id);
+      if (row?.side !== "ask" || !row.payload) continue;
+      try {
+        const raw = JSON.parse(row.payload);
+        if (previousFeeWallet(env, raw, raw.order)) verdicts[i] = { ...v, state: "suspend", reason: "This listing pays a former fee wallet. Cancel it on Seaport before listing again." };
+      } catch {
+        verdicts[i] = { ...v, state: "suspend", reason: "The signed payout could not be verified. Cancel this listing on Seaport before listing again." };
+      }
+    }
+  }
   const changed = await apply(verdicts);
   if (coverage) {
     const skipped = new Set([...(changed.ignored ?? []), ...(changed.awaiting ?? [])]);
@@ -714,7 +737,13 @@ export async function settleHubOrder(env: Env, record: { chainId: number; addres
   const [verdict] = await checkOrderHealth(c, record.address, [{ ...o, revision }], () => {}, Math.floor(Date.now() / 1000), state?.pendingReason ? FINALIZED : undefined, record.chainId);
   const changed = await book.applyHealth([verdict!]);
   // Report what the book applied: a verdict it ignored (an older block or revision) says nothing.
-  return changed.ignored.includes(o.id) || changed.awaiting.includes(o.id) ? { id: o.id, state: "unknown" } : verdict!;
+  if (changed.ignored.includes(o.id) || changed.awaiting.includes(o.id)) return { id: o.id, state: "unknown" };
+  if (verdict?.state === "ok" || verdict?.state === "unknown") {
+    const held = await book.hubOrderState(o.id);
+    if (!held || held.state === "gone") return { id: o.id, state: "unknown" };
+    if (held.state === "suspended") return { id: o.id, state: "suspend", reason: held.reason ?? CANCEL_BEFORE_RELISTING };
+  }
+  return verdict!;
 }
 
 /** settleHubOrder for an order by id, live or suspended; null if the book holds no such Hub order. */
@@ -728,13 +757,14 @@ export async function settleHubOrderById(env: Env, record: { chainId: number; ad
 
 /**
  * What to tell a buyer or seller when the rule says an order cannot be used
- * now; null when it can (or could not be read). A missing order (null) fails
+ * now, or null when it can be used. A missing order (null) fails
  * closed: it is no longer on the book.
  */
 export function fateMessage(verdict: HealthVerdict | null, what: "listing" | "offer"): string | null {
   if (!verdict) return `This ${what} is no longer on the book.`;
-  if (verdict.state === "ok" || verdict.state === "unknown") return null;
-  if (verdict.state === "suspend") return `${verdict.reason} It is hidden until it can fill again.`;
+  if (verdict.state === "ok") return null;
+  if (verdict.state === "unknown") return `The chain state for this ${what} could not be read. Review it again.`;
+  if (verdict.state === "suspend") return verdict.reason;
   return verdict.reason === "expired" ? `This ${what} has expired. It has been taken off the book.`
     : `This ${what} appears ${verdict.reason} on chain. It is out of the book while that is confirmed.`;
 }

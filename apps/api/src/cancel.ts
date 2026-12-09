@@ -226,14 +226,12 @@ async function withdrawal(c: CancelChain, record: CollectionRecord, o: HubOrder)
     };
   }
   const token = record.address.toLowerCase() as Address;
-  const id = BigInt(o.tokenId ?? "0");
-  void id;
   const forAll = await c.readContract({ address: token, abi: cancelAbi, functionName: "isApprovedForAll", args: [o.maker, operator] });
   if (forAll) {
     return {
       to: token, data: encodeFunctionData({ abi: cancelAbi, functionName: "setApprovalForAll", args: [operator, false] }), value: "0x0" as const,
       label: `Withdraw ${exchange}'s approval for ${record.name}`,
-      note: `This also stops every listing of ${record.name} this wallet has made through ${exchange}, ${others}. It does not cancel the listing: the signature stays valid until it expires, and it can be bought again if you approve again. One transaction; you pay its gas.`,
+      note: `This removes the collection-wide approval, including for OpenSea orders. An NFT with its own token approval can still move. Cancel the signed listing on Seaport to prevent a later fill. You pay gas for the withdrawal.`,
     };
   }
   return null;
@@ -319,5 +317,7 @@ export async function confirmCancel(env: Env, record: CollectionRecord, hashHex:
       detail: `Seaport shows this order ${result.verdict.reason} on chain. It is out of the book now, and will be removed for good once that block is finalized (usually 13 to 20 minutes).`,
     };
   }
+  if (rest.state === "live" && (await book.hubOrderState(o.id))?.state === "suspended")
+    return { ...rest, state: "suspended" as const, detail: "This signed order stays hidden. Cancel it on Seaport before placing a replacement.", removed: [] };
   return { ...rest, removed: [] };
 }

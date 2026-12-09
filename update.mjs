@@ -413,11 +413,12 @@ async function update() {
   const replaced = changes.filter(path => oldPaths.has(path) && (
     changesInBranch.has(path) || staged.has(path) || !workingMatches(root, path, next.files[path])
   ));
+  const buildFiles = new Set([...(current.buildFiles ?? []), ...(next.buildFiles ?? [])]);
   const scripts = paths.filter(path => {
     if (fileLayer(path) === 'design') return false;
     const previous = current.files[path];
     const fetched = next.files[path];
-    return (filesThatRun(path) || previous?.mode === '100755' || fetched?.mode === '100755') &&
+    return (buildFiles.has(path) || filesThatRun(path) || previous?.mode === '100755' || fetched?.mode === '100755') &&
       (!sameEntry(previous, fetched) || changesInBranch.has(path));
   }).sort();
 

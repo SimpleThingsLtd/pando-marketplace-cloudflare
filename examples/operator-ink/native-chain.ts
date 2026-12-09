@@ -65,6 +65,7 @@ export async function listingState(h: InkHead, maker: Address, tokenId: string, 
     h.client.readContract({ ...read, address: exchange, functionName: "getCounter", args: [maker] }),
     h.client.readContract({ ...read, abi: inkAbi, functionName: "royaltyInfo", args: [id, BigInt(priceWei)] }),
   ]);
+  requireNative(amountWei * 10n <= BigInt(priceWei), "The creator royalty exceeds 10% at this price.");
   requireNative(recipient.toLowerCase() === splitter, "The creator royalty recipient needs a new contract review.");
   return { owner: owner.toLowerCase(), approval, approved: all || approval.toLowerCase() === exchange,
     counter, royalty: { recipient: splitter, amountWei } };

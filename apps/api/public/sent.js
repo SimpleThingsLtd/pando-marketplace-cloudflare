@@ -84,7 +84,7 @@ function readAll(flow, requirePersistence = false) {
       if (requirePersistence) throw new Error(RECOVERY_UNAVAILABLE);
     }
   }
-  return new Map(copyFor(storage ?? flow));
+  return new Map(copyFor(storage ?? flow.holdOwner ?? flow));
 }
 function valid(hold) {
   return hold && typeof hold.key === "string" && ADDRESS.test(hold.from) && ADDRESS.test(hold.to) && typeof hold.data === "string"
@@ -92,7 +92,7 @@ function valid(hold) {
 }
 function writeAll(flow, all, requirePersistence = false) {
   const storage = flow.storage;
-  const copy = copyFor(storage ?? flow);
+  const copy = copyFor(storage ?? flow.holdOwner ?? flow);
   copy.clear();
   for (const [key, hold] of all) copy.set(key, hold);
   try {
@@ -165,6 +165,14 @@ const notAsked = (error) => error instanceof Error && (error.message === WALLET_
  * @returns {Promise<{ outcome: "confirmed" | "failed" | "replaced" | "waiting" | "held", sent: any }>}
  */
 export async function sendTracked(flow, wallet, { from, kind, what, tx, extra = {} }, { tries = 120, requirePersistence = false } = {}) {
+  // Only the Sepolia NFTX sale needs headroom over the wallet estimate.
+  // Its ceiling is two million gas. Other routes use the wallet estimate.
+  let gas = {};
+  if (tx.gas !== undefined) {
+    if (kind !== "sale" || siteChain() !== 11155111 || !/^0x[0-9a-f]{1,6}$/i.test(tx.gas) || BigInt(tx.gas) < 21000n || BigInt(tx.gas) > 2000000n)
+      throw new Error("The requested gas limit is outside the sale's reviewed range.");
+    gas = { gas: tx.gas };
+  }
   const value = tx.value ?? "0x0";
   const chainId = siteChain();
   const key = holdKey({ from, chainId, to: tx.to, data: tx.data, value });
@@ -191,7 +199,6 @@ export async function sendTracked(flow, wallet, { from, kind, what, tx, extra = 
   let hash;
   try {
     // A gas limit only where the server names one (an NFTX sale on Sepolia, whose royalty payment can run out on a bare estimate).
-    const gas = typeof tx.gas === "string" && /^0x[0-9a-f]{1,8}$/i.test(tx.gas) ? { gas: tx.gas } : {};
     hash = await wallet.request({ method: "eth_sendTransaction", params: [{ from: hold.from, to: tx.to, data: tx.data, value, chainId: chainOf(chainId)?.hex ?? "0x1", ...gas }] });
   } catch (error) {
     if (error?.code === 4001 || notAsked(error)) { drop(flow, hold); flow.sent = null; throw error; }
@@ -289,7 +296,7 @@ export async function followSent(flow, wallet = pinned(flow.provider), { verifie
         drop(flow, sent);
         flow.sent = null;
         if (sent.replacement) { flow.notice = `A replacement transaction used this ${sent.what}'s place, so it was replaced or cancelled. You can try again.`; return "replaced"; }
-        if (receipt.status === "0x1") { flow.notice = ""; return "confirmed"; }
+        if (receipt.status === "0x1") { flow.confirmedReceipt = receipt; flow.notice = ""; return "confirmed"; }
         flow.notice = `The ${sent.what} transaction failed. You can try again.`;
         return "failed";
       }

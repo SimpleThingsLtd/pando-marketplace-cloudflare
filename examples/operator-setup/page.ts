@@ -146,6 +146,9 @@ ${effective.issues.ignored?.includes("MARKET_REVIEWED_COLLECTIONS") ? "<p>Ink ig
     : settings?.reviews.find(entry => entry.address === firstAddress)?.name
       ?? reviewedCollections().find(entry => entry.address === firstAddress)?.name ?? firstAddress;
   // A chain OpenSea does not serve (Sepolia) asks for no key.
+  const rpcDescription = settings?.chainId === SEPOLIA
+    ? " is optional on Sepolia. Your marketplace can use the shared public Sepolia RPC."
+    : " is required for Ethereum mainnet trading. Set your own HTTPS endpoint. Browsing can use a shared public RPC.";
   const secrets = ["MARKET_ADMIN_TOKEN", ...(settings && !chainHasVenue(settings.chainId, "opensea") ? [] : ["OPENSEA_API_KEY"]),
     ...(settings?.chainId === 57073 ? ["INK_RPC_URL", "INK_PURCHASE_RPC_URL"]
       : usesOrderBooks(settings?.chainId) ? ["RPC_URL"]
@@ -212,7 +215,9 @@ ${hosting ? ""
 </div><div class="foot"><button class="quiet" id="edit-code" type="button">Change code</button><button class="btn" id="store-settings" type="submit" form="claim-form">Store settings</button></div></section>`}
 <details class="manual" id="manual-settings"${settings ? "" : " open"}><summary>Set up by hand in ${host}</summary>
 <p>Open ${dashboard}. Keep these values in your hosting dashboard.</p>
-<ul>${secrets.map(name => `<li><code>${name}</code>${name === "RPC_URL" ? ` is optional. Your marketplace uses the shared public ${settings?.chainId === SEPOLIA ? "Sepolia" : "Ethereum"} RPC if you leave it unset.` : ""}</li>`).join("")}</ul>
+${host === "Cloudflare" ? `<p>For a custom domain, select your domain in Cloudflare and open <strong>SSL/TLS → Edge Certificates</strong>. After HTTPS works on the zone’s hostnames, enable <strong>Always Use HTTPS</strong> and <strong>HTTP Strict Transport Security (HSTS)</strong>.</p>
+<p>Enable <strong>DNSSEC</strong> under <strong>DNS → Settings</strong>. Add <strong>CAA</strong> records for your certificate issuers under <strong>DNS → Records</strong>. <a href="https://docs.pandoexchange.com/deploy#require-https-on-your-domain" rel="noreferrer">Custom domain setup and verification</a></p>` : ""}
+<ul>${secrets.map(name => `<li><code>${name}</code>${name === "RPC_URL" ? rpcDescription : ""}</li>`).join("")}</ul>
 ${databaseMissing && !settings && !hosting ? `<p>${databaseCheckNote}</p>` : ""}
 ${settings?.chainId === SEPOLIA ? `<p>To use hosting variables, set <code>MARKET_CHAIN_ID</code> to 11155111, <code>MARKET_COLLECTIONS</code> and <code>FEE_BPS</code>. Set <code>FEE_RECIPIENT</code> when the fee is above 0%. To add a fee later, set both fee variables and redeploy. Name each Sepolia collection in the JSON array in <code>MARKET_REVIEWED_COLLECTIONS</code>, with its address, a name and an empty OpenSea slug. OpenSea and NFTX V2 are not on the Sepolia test network, and the optional indexed data covers Ethereum and Ink only. Leave <code>PANDO_DATA_ORIGIN</code> unset. Unset, <code>MARKET_VENUES</code> means your own listings and offers and NFTX V4's test pools; set it to <code>native</code> for your own only.</p>`
   : `<p>To use hosting variables, set <code>MARKET_CHAIN_ID</code>, <code>MARKET_COLLECTIONS</code> and <code>FEE_BPS</code>. Set <code>FEE_RECIPIENT</code> when the fee is above 0%. To add a fee later, set both fee variables and redeploy. For an Ethereum collection that is not built in, append a record to the JSON array in <code>MARKET_REVIEWED_COLLECTIONS</code>. You can set <code>PANDO_DATA_ORIGIN</code> for optional indexed data.</p>`}

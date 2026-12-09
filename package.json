@@ -13,7 +13,7 @@
   "cloudflare": {
     "bindings": {
       "MARKET_ADMIN_TOKEN": {
-        "description": "Choose at least 32 random characters. Save the token to claim your site at /setup and manage operator data."
+        "description": "Generate the token in your own terminal with openssl rand -hex 32. Save it in your password manager to claim your site at /setup and manage operator data."
       }
     }
   },

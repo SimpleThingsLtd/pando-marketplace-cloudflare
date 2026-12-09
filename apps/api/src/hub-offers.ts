@@ -26,6 +26,8 @@
 // must be in it. A trait offer is never the collection's best offer
 // (book.ts COLLECTION_BID); the depth chart and bids table show it apart.
 
+import { MIN_OFFER_WEI, MIN_OFFER_MESSAGE, requireClearBids, requireClearOrders, requireDraftRoom } from "./order-limits.ts";
+import { approvedForToken } from "./listings.ts";
 import { orderClient, wrappedEtherOf, wrongChainMessage } from "./chain.ts";
 import { currencyOf, wrappedCurrencyOf } from "../public/chains.js";
 import {
@@ -64,8 +66,8 @@ import {
   zeroHash,
 } from "viem";
 import { z } from "zod";
-import type { CollectionRecord } from "./collections.ts";
-import { bookFor, type Env, feeBps, feeRecipient, rpcFor } from "./env.ts";
+import { marketReferences, type CollectionRecord } from "./collections.ts";
+import { venueEnabled, bookFor, type Env, feeBps, feeRecipient, rpcFor } from "./env.ts";
 import { hubOrderPayload, listingRoute, listingWallet, SEAPORT_REFUSED, SEAPORT_REFUSED_REASON } from "./listings.ts";
 import { creatorRoyalty, recheckSignedRoyalty, royaltiesEnabled, royaltyJson, signedRoyaltyOf, type SignedRoyalty } from "./royalties.ts";
 import { admitOffer, precheckOffer, storedSubmission, afterPublish } from "./order-admission.ts";
@@ -213,6 +215,8 @@ async function buyerFunds(c: ReturnType<typeof client>, wrapped: Address, buyer:
  */
 export async function prepareOffer(env: Env, record: CollectionRecord, input: OfferInput) {
   const route = offerRoute(record) ?? deny(refused(record));
+  const price = BigInt(input.priceWei);
+  if (price < MIN_OFFER_WEI) deny(MIN_OFFER_MESSAGE);
   const bps = feeBps(env);
   const recipient = feeRecipient(env);
   if (bps > 0n && !recipient) deny("The Hub fee recipient is not configured.");
@@ -221,13 +225,13 @@ export async function prepareOffer(env: Env, record: CollectionRecord, input: Of
   const quantity = input.quantity;
   if (quantity > 1 && scope.kind === "token") deny("An offer on one NFT buys that NFT only, so its quantity is 1.");
   if (quantity > 1 && tokenIds && quantity > tokenIds.length) deny(`Only ${tokenIds.length} NFTs have ${traitName(scope as TraitScope)}, so an offer for them can buy at most ${tokenIds.length}.`);
+  await requireDraftRoom(env, record, input.buyer, 1, deny);
   const c = client(env, record.chainId);
   if ((await c.getChainId()) !== record.chainId) deny(wrongChainMessage(record.chainId));
   const wrapped = wrappedEtherOf(record.chainId);
   const [eth, weth] = [currencyOf(record.chainId), wrappedCurrencyOf(record.chainId)];
   const block = await c.getBlock({ blockTag: "latest" });
   const now = Number(block.timestamp);
-  const price = BigInt(input.priceWei);
   // Everything the buyer must hold and allow: one NFT's price for each NFT the offer can buy.
   const total = price * BigInt(quantity);
   const r = await offerRoyalty(env, c, record, tokenIds, price, block.number);
@@ -236,7 +240,7 @@ export async function prepareOffer(env: Env, record: CollectionRecord, input: Of
   await precheckOffer(env, record, scope, price, recipient, bps, deny, undefined, r.royalty, input.buyer, quantity);
   const expiration = now + input.durationSeconds;
   const amounts = {
-    priceWei: input.priceWei, quantity, totalWei: total.toString(), feeBps: Number(bps), feeWei: a.feeWei.toString(), ...royaltyJson(r.royalty), royaltyTokenId: r.tokenId,
+    ...marketReferences(record, venueEnabled(env, "opensea")), priceWei: input.priceWei, quantity, totalWei: total.toString(), feeRecipient: a.feeWei > 0n ? recipient : null, feeBps: Number(bps), feeWei: a.feeWei.toString(), ...royaltyJson(r.royalty), royaltyTokenId: r.tokenId,
     sellerWei: a.sellerWei.toString(), expiration, wethWei: funds.weth.toString(),
   };
   const walletEnabled = offerWalletEnabled(env);
@@ -245,13 +249,14 @@ export async function prepareOffer(env: Env, record: CollectionRecord, input: Of
   if (shortfall > 0n && funds.eth < shortfall + 2_000_000_000_000_000n) {
     deny(`An offer is paid in ${weth}. This wallet has ${fmt(funds.weth)} ${weth} and ${fmt(funds.eth)} ${eth}, short of ${fmt(total)} ${weth} plus gas to wrap.`);
   }
+  if (shortfall > 0n || funds.allowance < total) await requireClearBids(env, record, input.buyer, deny);
   const wrap = shortfall > 0n
     ? { to: wrapped, data: encodeFunctionData({ abi, functionName: "deposit" }), value: toHex(shortfall), label: `Wrap ${fmt(shortfall)} ${eth} into ${weth}` }
     : null;
   const approval = !wrap && funds.allowance < total
-    ? { to: wrapped, data: encodeFunctionData({ abi, functionName: "approve", args: [operatorOf(route), total] }), value: "0x0", label: `Allow Seaport (through OpenSea's conduit) to spend up to ${fmt(total)} ${weth} as sellers accept` }
+    ? { to: wrapped, data: encodeFunctionData({ abi, functionName: "approve", args: [operatorOf(route), total] }), value: "0x0", label: `Allow OpenSea’s conduit to spend up to ${fmt(total)} ${weth} for orders signed here or on OpenSea` }
     : null;
-  const base = { route, exchange: "Seaport 1.6", scope, walletEnabled, amounts, wrap, approval };
+  const base = { route, exchange: "Seaport 1.6", scope, traitTokenIds: scope.kind === "tokens" ? tokenIds : null, walletEnabled, amounts, wrap, approval };
   if (wrap || approval) return { ...base, typedData: null };
   {
     const counter = await c.readContract({ blockNumber: block.number, address: SEAPORT_ADDRESS, abi, functionName: "getCounter", args: [input.buyer] });
@@ -327,7 +332,9 @@ export async function submitOffer(env: Env, record: CollectionRecord, body: Stor
   const replay = await storedSubmission(env, record, `native:${lower(orderHash(body.order))}`, deny); if (replay) return replay;
   await env.checkNewOrder?.(body.order.salt, deny);
   // The creator royalty the order must carry, read now for the same representative NFT as when it was prepared.
-  const r = await offerRoyalty(env, c, record, tokenIds, BigInt(offered!) / quantity);
+  const offeredPerNft = BigInt(offered!) / quantity;
+  if (offeredPerNft < MIN_OFFER_WEI) deny(MIN_OFFER_MESSAGE);
+  const r = await offerRoyalty(env, c, record, tokenIds, offeredPerNft);
   {
     const check = checkOfferOrder(body.order, { chainId: record.chainId, collection: lower(record.address), criteriaRoot: criteriaRoot(body.scope), tokenId: body.scope.kind === "token" ? body.scope.tokenId : undefined, feeRecipient: recipient, feeBps: bps, royalty: r.royalty, nowSeconds: now, maxSeconds: MAX_SECONDS + 600 });
     if (!check.ok) return deny(`The signed offer is not one the Hub built: ${check.reason}. Every line is checked, including the creator royalty the collection reports now; if that changed since you reviewed the offer, review it again.`);
@@ -337,7 +344,6 @@ export async function submitOffer(env: Env, record: CollectionRecord, body: Stor
     price = check.priceWei;
     expiresAt = check.endTime;
   }
-  if (price <= 0n) deny("The offer must be above zero.");
   const problem = await stillGood(c, wrappedEtherOf(record.chainId), body);
   if (problem) deny(problem);
   const a = amountsFor(price, (price * bps) / 10_000n, r.royalty);
@@ -370,26 +376,39 @@ export function storedOffer(raw: unknown): (Stored & { sellerWei?: string }) | n
   return parsed.success ? parsed.data : null;
 }
 
+/** A creator or marketplace operator can receive signed fee lines in the same wallet that sells the NFT. */
+function walletProceedsWithFees(perNft: OrderComponentsJson, seller: string | undefined, proceeds: string) {
+  if (!seller) return undefined;
+  const credit = perNft.consideration.slice(1).reduce((sum, line) =>
+    lower(line.recipient) === seller ? sum + BigInt(line.startAmount) : sum, 0n);
+  return credit > 0n ? (BigInt(proceeds) + credit).toString() : undefined;
+}
+
+export function compareSellerProceeds(a: { sellerWei: string; walletProceedsWei?: string }, b: { sellerWei: string; walletProceedsWei?: string }) {
+  const x = BigInt(a.walletProceedsWei ?? a.sellerWei), y = BigInt(b.walletProceedsWei ?? b.sellerWei);
+  return x > y ? -1 : x < y ? 1 : 0;
+}
+
 /**
  * The live Hub offers on a collection, best for the seller first. With a
  * token ID, each offer says whether it can buy that NFT: every collection
  * offer can, a trait offer only if the NFT is in its set, and an exact offer
  * only for its signed token ID.
  */
-export async function listOffers(env: Env, record: CollectionRecord, tokenId?: string, coveringOnly = false) {
+export async function listOffers(env: Env, record: CollectionRecord, tokenId?: string, coveringOnly = false, seller?: string) {
   const book = bookFor(env, ident(record));
   const [rows, containing] = await Promise.all([book.hubOffers(50, coveringOnly ? tokenId : undefined), tokenId === undefined ? null : book.setsContaining(tokenId)]);
   const inSet = new Set(containing ?? []);
   const wallet = feeRecipient(env);
-  return rows.flatMap((row) => {
+  const offers = rows.flatMap((row) => {
     let payload: unknown = null;
     try { payload = row.payload ? JSON.parse(row.payload) : null; } catch { /* not an offer we stored */ }
     const stored = storedOffer(payload);
     if (!stored) return [];
     // An offer whose fee goes to a wallet this site no longer has (removed or changed) cannot be
     // accepted here (acceptOffer refuses it, saying why), so it is not offered to a seller.
-    let lines: ReturnType<typeof signedLines>;
-    try { lines = signedLines(payload, offerPerNft(stored.order as OrderComponentsJson)); } catch { return []; }
+    let perNft: OrderComponentsJson, lines: ReturnType<typeof signedLines>;
+    try { perNft = offerPerNft(stored.order as OrderComponentsJson); lines = signedLines(payload, perNft); } catch { return []; }
     if (lines && lines.feeWei > 0n && (!wallet || lines.feeRecipients.some(paid => paid !== wallet))) return [];
     const royaltyWei = (payload as { venueFeeWei?: string }).venueFeeWei ?? "0";
     const royaltyRecipient = signedRoyaltyOf(payload).royalty?.recipient ?? null;
@@ -401,9 +420,11 @@ export async function listOffers(env: Env, record: CollectionRecord, tokenId?: s
     return [{
       id: row.id, orderHash: row.id.slice("native:".length), route: stored.route, scope: stored.scope, maker: row.maker, quantity, remaining,
       priceWei: row.priceWei, feeWei: row.feeWei, royaltyWei, royaltyRecipient, sellerWei: row.takerWei, currency: "WETH" as const, expiresAt: row.expiresAt,
+      walletProceedsWei: walletProceedsWithFees(perNft, seller?.toLowerCase(), row.takerWei),
       ...(tokenId === undefined ? {} : { covers: stored.scope.kind === "collection" || (stored.scope.kind === "token" ? stored.scope.tokenId === tokenId : inSet.has(row.id)) }),
     }];
   });
+  return seller ? offers.sort(compareSellerProceeds) : offers;
 }
 
 export const AcceptInput = z.object({ seller: address, tokenId: uint });
@@ -448,13 +469,21 @@ export async function hubOfferForFill(env: Env, record: CollectionRecord, hashHe
   if (!signed) deny("This offer's stored terms do not match its signed lines, so the Hub will not settle it.");
   await recheckRoyalty(env, record, raw, tokenId, price, block.number);
   const a = amountsFor(price, signed!.feeWei, signed!.royalty);
-  const amounts = { priceWei: price.toString(), feeWei: a.feeWei.toString(), ...royaltyJson(signed!.royalty), sellerWei: a.sellerWei.toString(), buyer };
+  const amounts = { priceWei: price.toString(), feeWei: a.feeWei.toString(), ...royaltyJson(signed!.royalty),
+    sellerWei: a.sellerWei.toString(), walletProceedsWei: walletProceedsWithFees(perNft, seller, a.sellerWei.toString()), buyer };
   let tx: { to: Hex; data: Hex; value: string };
   {
     const built = buildOfferAcceptance({ order: s.order as OrderComponentsJson, signature: s.signature, seller, tokenId: tokenId.toString(), proof: tokenSet?.proof, nowSeconds: Number(block.timestamp), salt: BigInt(toHex(crypto.getRandomValues(new Uint8Array(32)))) });
     tx = { to: built.to, data: built.data, value: "0x0" };
   }
   return { order: s.order as OrderComponentsJson, signature: s.signature, proof: tokenSet?.proof, tx, amounts, block, price, a, feeRecipients: signed!.feeRecipients };
+}
+
+/** Bound a sale review from the start of its checks and by the underlying signed order. */
+export function saleReviewExpiry(started: number, signedEnd?: string | bigint) {
+  const expiry = Math.min(Math.floor(started / 1000) + 45, signedEnd === undefined ? Infinity : Number(signedEnd));
+  if (expiry <= Math.floor(Date.now() / 1000)) deny("The sale review expired while it was checked. Review the sale again.");
+  return expiry;
 }
 
 /**
@@ -464,7 +493,8 @@ export async function hubOfferForFill(env: Env, record: CollectionRecord, hashHe
  * the buyer and pays the seller, the creator and the Hub exactly.
  */
 export async function acceptOffer(env: Env, record: CollectionRecord, hashHex: string, input: z.infer<typeof AcceptInput>) {
-  const { tx, amounts, block, price, a, feeRecipients } = await hubOfferForFill(env, record, hashHex, input);
+  const started = Date.now();
+  const { tx, amounts, block, price, a, feeRecipients, order } = await hubOfferForFill(env, record, hashHex, input);
   const { seller } = input;
   const buyer = amounts.buyer;
   const c = client(env, record.chainId);
@@ -480,16 +510,14 @@ export async function acceptOffer(env: Env, record: CollectionRecord, hashHex: s
     deny("This offer pays its fee to a wallet this site no longer uses, so it cannot be accepted here. The offer is left as it is.");
   }
   const expected = { wrapped: wrappedEtherOf(record.chainId), token, tokenId, buyer, price, sellerWei: a.sellerWei, feeWei: a.feeWei, feeRecipient: recipient, royaltyWei: a.royaltyWei, royaltyRecipient: a.royaltyRecipient };
-  if (!forAll) {
-    // The approval covers the whole collection and costs the seller gas, so it is asked for only once the sale it is
-    // for has been simulated behind it: this NFT, from this seller, delivered and paid exactly. Admission proved the
-    // offer against another holder's NFT; a transfer rule on this one would otherwise show only after the approval.
-    const approval = { to: token, data: encodeFunctionData({ abi, functionName: "setApprovalForAll", args: [OPENSEA_CONDUIT_ADDRESS, true] }), value: "0x0", label: "Allow Seaport (through OpenSea's conduit) to transfer this collection's NFTs when you sell" };
+  if (!forAll && !await approvedForToken(c, block.number, token, tokenId, OPENSEA_CONDUIT_ADDRESS)) {
+    await requireClearOrders(env, record.chainId, token, seller, "ask", input.tokenId, deny);
+    const approval = { to: token, data: encodeFunctionData({ abi, functionName: "approve", args: [OPENSEA_CONDUIT_ADDRESS, tokenId] }), value: "0x0", label: `Allow OpenSea's conduit to transfer NFT #${input.tokenId}, including for signed OpenSea orders` };
     await simulateAcceptance(c, block.number, seller, tx, expected, approval);
-    return { amounts, approval, transaction: null };
+    return { amounts, approval, transaction: null, reviewExpiresAt: saleReviewExpiry(started, order.endTime) };
   }
   await simulateAcceptance(c, block.number, seller, tx, expected);
-  return { amounts, approval: null, transaction: { chainId: record.chainId, ...tx } };
+  return { amounts, approval: null, transaction: { chainId: record.chainId, ...tx }, reviewExpiresAt: saleReviewExpiry(started, order.endTime) };
 }
 
 /**

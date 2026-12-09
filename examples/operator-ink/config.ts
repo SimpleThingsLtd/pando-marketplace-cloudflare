@@ -3,12 +3,8 @@ import { compromisedIn } from "../../packages/shared/src/compromised.ts";
 import type { SettingVariables } from "../operator-settings/settings.ts";
 import { isHttpsRpcUrl, notTextCopy, textVariables } from "../operator-setup/variables.ts";
 
-export const thinkers = {
-  name: "THINKERS_",
-  chainId: 57073,
-  address: "0xf0eb4d1ee2278b0874fb68af83e6443c04af7300",
-  slug: "thinkers_",
-} as const;
+import { thinkers } from "./thinkers.ts";
+export { thinkers };
 
 export type MarketChainSettings = {
   MARKET_CHAIN_ID?: string;
@@ -65,6 +61,7 @@ export function selectMarketChain(env: MarketChainSettings, options: { sepolia?:
 }
 
 export type InkSettings = MarketChainSettings & {
+  SUSPEND_PAST_FEE_LISTINGS?: string;
   INK_RPC_URL?: string;
   PANDO_DATA_ORIGIN?: string;
   OPENSEA_API_KEY?: string;

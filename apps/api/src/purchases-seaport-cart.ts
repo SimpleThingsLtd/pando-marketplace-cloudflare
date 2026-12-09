@@ -411,7 +411,13 @@ async function prepareOneListing(
       return skip(SEAPORT_REFUSED.has(lower(record.address)) ? SEAPORT_REFUSED_REASON : "Hub listings are not offered on this collection.");
     }
     if (!listingWallet(env)) return skip("Buying Hub listings is switched off.");
-    const stored = await storedListing(env, record, orderHash);
+    let stored;
+    try {
+      stored = await storedListing(env, record, orderHash);
+    } catch (error) {
+      if (error instanceof ListingError) return skip(error.message);
+      throw error;
+    }
     if (!stored) return skip("That Hub listing is no longer on the book.");
     let cartOrder: SeaportCartOrder;
     let split: ReturnType<typeof listingSplit>;
@@ -454,7 +460,7 @@ async function prepareOneListing(
 
   let cartOrder: SeaportCartOrder;
   try {
-    if (env.operatorMarket) checkAtomicOpenSeaFill(fill);
+    checkAtomicOpenSeaFill(fill);
     cartOrder = fulfillmentToCartOrder(fill, {
       orderHash,
       collection: record.address,
@@ -462,7 +468,7 @@ async function prepareOneListing(
       buyer,
       chainId: 1,
     });
-    if (env.operatorMarket) await checkOpenSeaOrderHash(client, cartOrder, blockNumber);
+    await checkOpenSeaOrderHash(client, cartOrder, blockNumber);
   } catch (error) {
     if (error instanceof UnsupportedFulfillment || error instanceof PurchaseUnavailable) return skip(error.message);
     return skip("OpenSea did not return a supported ETH fill for this listing.");

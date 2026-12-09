@@ -9,7 +9,7 @@ import { CLAIM_PATH, OPENSEA_PATH, OPTIONS_PATH, setupRoute, type SetupDeps } fr
 import { SettingsError } from "../operator-settings/settings.ts";
 import { PURGE_REASONS, type PurgeEntry } from "../../apps/api/src/opensea-retention.ts";
 import { bookReading, openSeaProbe, probeCopy, rpcProbe } from "../operator-setup/probes.ts";
-import { ConfigurationError, type ConfigurationIssue } from "../operator-setup/configuration.ts";
+import { ConfigurationError, ethereumRpcUrl, type ConfigurationIssue } from "../operator-setup/configuration.ts";
 import { withStoredSettings } from "../operator-settings/settings.ts";
 import { operatorConfig, operatorEnv, OperatorSettingError, type OperatorBindings } from "./config.ts";
 import { deploymentFromRecord, hasSettingsBinding, settingsStore } from "./settings-store.ts";
@@ -132,10 +132,13 @@ export async function cloudflareSetup(request: Request, raw: SetupBindings, ctx:
     probes: {
       key: openSeaProbe(raw.OPENSEA_API_KEY),
       rpc: async settings => {
-        // An order-book site's RPC_URL, or its chain's public default; the probe refuses one that answers for another chain.
-        const ethereum = usesOrderBooks(settings.chainId) ? rpcFor({ RPC_URL: raw.RPC_URL?.trim() || undefined }, settings.chainId) : null;
-        // On a chain whose public node needs it, the probe asks again as the order paths do (src/chain.ts).
-        return rpcProbe({ ethereum: ethereum?.url, ink: raw.INK_RPC_URL, sharedEthereum: ethereum?.configured === false }, readRetryFetch(settings.chainId) ?? fetch)(settings);
+        // Ethereum mainnet trading needs the operator's endpoint. Sepolia can use its public node.
+        const sepolia = settings.chainId === 11155111 ? rpcFor({ RPC_URL: ethereumRpcUrl(raw.RPC_URL) }, settings.chainId) : null;
+        return rpcProbe({
+          ethereum: settings.chainId === 1 ? ethereumRpcUrl(raw.RPC_URL) : sepolia?.url,
+          ethereumRead: settings.chainId === 1 ? ethereumRpcUrl(raw.READ_RPC_URL, "READ_RPC_URL") : undefined,
+          ink: raw.INK_RPC_URL, sharedEthereum: sepolia?.configured === false,
+        }, readRetryFetch(settings.chainId) ?? fetch)(settings);
       },
       async storage() {
         if (!hasSettingsBinding(raw) || !raw.MEDIA) return { state: "missing", sentence: probeCopy.storage.missing };

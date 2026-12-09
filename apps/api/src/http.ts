@@ -1,3 +1,4 @@
+import { boundedRequest } from "./bounded-request.ts";
 import { compromisedIn } from "@hub/shared";
 import { zValidator } from "@hono/zod-validator";
 import type { Context, ValidationTargets } from "hono";
@@ -22,7 +23,7 @@ export type ErrorType =
   | "rate_limited"
   | "internal_error";
 
-export type AppEnv = { Bindings: Env; Variables: { requestId: string } };
+export type AppEnv = { Bindings: Env; Variables: { requestId: string; socketSession?: Pick<Fetcher, "fetch"> } };
 
 /** An error response. `param` names the offending input, when there is one. */
 export function fail(c: Context, status: ContentfulStatusCode, type: ErrorType, message: string, param?: string) {
@@ -57,6 +58,11 @@ export function validate<Target extends keyof ValidationTargets, Schema extends 
         return fail(c, 400, "invalid_request", "Expected a JSON request body.");
       }
     }
+    // A legitimate bulk signature may carry 100 orders. Ingest is authenticated and carries up to 500 events.
+    const limit = c.req.path === "/v1/internal/ingest" ? 2 * 1024 * 1024 : 512 * 1024;
+    const bounded = await boundedRequest(c.req.raw, limit);
+    if (!bounded) return fail(c, 413, "invalid_request", "The request body is too large.");
+    c.req.raw = bounded;
     let validated = false;
     try {
       return await middleware(c, async () => {

@@ -1,5 +1,6 @@
 import { parseNftxFeeBps } from "./pool-quotes.ts";
 import { chainOf } from "../public/chains.js";
+import { loopbackHost } from "./transport.ts";
 import type { OperatorSettings, Venue } from "../../../examples/operator-settings/settings.ts";
 
 export interface OperatorMarket extends Pick<OperatorSettings, "siteName" | "theme" | "venues"> {
@@ -37,6 +38,8 @@ export type Env = DeploymentBindings & {
   ASSETS: Fetcher;
   CF_VERSION: WorkerVersionMetadata;
   CHAIN_READS: RateLimit;
+  /** Public picture reads, separately budgeted so a grid of cached images cannot exhaust wallet actions. */
+  MEDIA_READS?: RateLimit;
   IMAGES: ImagesBinding;
   MEDIA: R2Bucket;
   DEFAULT_COLLECTION: string;
@@ -78,6 +81,9 @@ export type Env = DeploymentBindings & {
   mirrorPrefill?: boolean;
   /** "false" builds Hub listings and offers with no creator royalty line. Anything else, or unset, honours royaltyInfo. */
   ROYALTIES_ENABLED?: string;
+  SUSPEND_PAST_FEE_LISTINGS?: string;
+  /** Collections previously active in this site’s placement, including ones removed from the current settings. */
+  priorOrderCollections?: string[];
 };
 
 /**
@@ -190,10 +196,15 @@ const ETHEREUM_MAINNET = 1;
  * Both are shared and may be rate-limited.
  */
 export function rpcFor(env: Pick<Env, "RPC_URL" | "READ_RPC_URL">, chainId: number, use: "reads" | "all" = "all"): { url: string; configured: boolean } | null {
-  const reads = use === "reads" && chainId === ETHEREUM_MAINNET ? (env.READ_RPC_URL ?? "").trim() : "";
-  if (reads) return { url: reads, configured: true };
-  const configured = (env.RPC_URL ?? "").trim();
-  if (configured) return { url: configured, configured: true };
+  const binding = use === "reads" && chainId === ETHEREUM_MAINNET && env.READ_RPC_URL?.trim() ? env.READ_RPC_URL : env.RPC_URL;
+  const configured = binding?.trim();
+  if (configured) {
+    try {
+      const url = new URL(configured);
+      if (url.protocol === "https:" || (url.protocol === "http:" && loopbackHost(url))) return { url: configured, configured: true };
+    } catch { /* Do not fall back when a configured endpoint is malformed. */ }
+    return null;
+  }
   const fallback = chainOf(chainId)?.publicRpc;
   return fallback ? { url: fallback, configured: false } : null;
 }

@@ -1,5 +1,20 @@
 # Marketplace changelog
 
+## 0.1.4 — Security release
+
+This update is for Cloudflare operators running a marketplace on Ethereum, Sepolia or Ink. Your site receives the changes when you deploy the update.
+
+The wallet review checks the order, network, spender and amounts for the selected action. A price or quantity edit requires a fresh review. A bulk listing checks each selected NFT, payout and seven-day expiry before signing. On Ethereum, a new WETH approval requests the bid total and Sell now asks for an approval for one NFT when needed. The marketplace checks for outstanding orders, keeps suspended orders hidden, asks the seller to review a replacement offer, and verifies NFT delivery from a purchase receipt. Buyers can scroll through item prices and fees in the mobile cart with the spending limit and confirmation still in view.
+
+### Before you upgrade
+
+- Review the changed build files and their imports as described in the [update guide](docs/marketplace-updates.md). The new manifest records those files for future updates.
+- For mainnet trading with fees or royalties, configure your own HTTPS Ethereum RPC. Set a strong `MARKET_ADMIN_TOKEN` in your dashboard if your current token fails the new check. The setup page explains how to generate one locally.
+- If you buy optional collection data, set `PANDO_DATA_PAYMENT_POLICY` to the provider origin, payment network, USDC recipient and maximum amount you independently confirmed. Recovery of a payment already settled remains available.
+- For a custom domain, check the HTTPS redirect, HSTS and DNS settings in the [operator guide](docs/marketplace-operator.md#secure-your-custom-domain). The Worker update also adds a separate budget for image requests.
+
+Existing order signatures keep their on-chain terms. If an earlier listing should end, its maker must cancel it on-chain or wait for expiry.
+
 ## 0.1.3
 
 Cloudflare operators can subscribe to release announcements from the template README or at the end of their site's setup page. Open **Get release updates** and choose **Watch → Custom → Releases** on GitHub.

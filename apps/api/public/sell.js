@@ -5,14 +5,16 @@
 // for one of them takes a fresh quote and simulates the sale from the
 // seller's own wallet. This file asks the wallet for nothing until its own
 // buttons are pressed: "Review sale" is a server check only. If an offer
-// fails its check, it is dropped and the next one is checked, still without
-// a wallet call. The holder then approves the venue to move the NFT (a
+// fails its check, the next offer needs its own press on its displayed price. The holder then approves the venue to move the NFT (a
 // transaction, skipped if already allowed) and sends the sale.
 
+import { walletFormContext } from "./page-context.js";
 import { onSiteChain, shownCurrency } from "./chains.js";
-import { discardSent, followSent, loadSent, pageStorage, refreshSent, sendTracked, sentMarkup, trackSentHash } from "./sent.js";
+const { discardSent, followSent, loadSent, pageStorage, refreshSent, sendTracked, sentMarkup, trackSentHash } = /** @type {typeof import("./sent.js")} */
+  (await import(`./sent.js${new URL(import.meta.url).search}`));
 import { pinned, walletProvider } from "./wallet-provider.js";
-const { creatorLine, formatEth } = await import(`./listing.js${new URL(import.meta.url).search}`);
+const { creatorLine, formatEth, sellerTotal } = await import(`./listing.js${new URL(import.meta.url).search}`);
+const { checkSalePlan, checkSaleHash, receiptSale } = await import(`./wallet-review.js${new URL(import.meta.url).search}`);
 const { pandoCopy } = await import(`./render.js${new URL(import.meta.url).search}`);
 
 const UINT = /^\d{1,78}$/;
@@ -30,6 +32,7 @@ async function checkWallet(provider, account) {
 }
 
 const optionKey = (o) => `${o.venue}:${o.id}`;
+const walletProceeds = amounts => amounts.walletProceedsWei ?? amounts.sellerWei;
 
 function amountsMarkup(a, currency, pool) {
   const fee = (label, wei) => (wei && wei !== "0" ? `<dt>${esc(label)}</dt><dd>−${esc(formatEth(wei))} ${esc(shownCurrency(currency))}</dd>` : "");
@@ -38,15 +41,18 @@ function amountsMarkup(a, currency, pool) {
   const royaltyTo = a.royaltyRecipient ?? a.royalty?.recipient ?? null;
   const creator = creatorLine(royaltyWei, royaltyTo, currency);
   const venueWei = creator ? String(BigInt(a.venueFeeWei ?? "0") - BigInt(royaltyWei)) : a.venueFeeWei;
-  return `<dl class="list-amounts"><dt>${pool ? "Pool pays" : "Offer"}</dt><dd>${esc(formatEth(a.grossWei))} ${esc(shownCurrency(currency))}</dd>${fee(creator ? "Venue fee" : "Venue fee and royalty", venueWei)}${creator}${fee(pandoCopy("Hub fee"), a.hubFeeWei)}<dt class="total">You receive</dt><dd class="total">${esc(formatEth(a.sellerWei))} ${esc(shownCurrency(currency))}</dd></dl>`;
+  return `<dl class="list-amounts"><dt>${pool ? "Pool pays" : "Offer"}</dt><dd>${esc(formatEth(a.grossWei))} ${esc(shownCurrency(currency))}</dd>${fee(creator ? "Venue fee" : "Venue fee and royalty", venueWei)}${creator}${fee(pandoCopy("Hub fee"), a.hubFeeWei)}${sellerTotal(a, currency)}</dl>`;
 }
 
 export function sellMarkup(state) {
   if (!state.account || state.account !== state.owner) return "";
-  if (state.phase === "sold") {
+  if (state.phase === "sold" || state.phase === "confirmed") {
     // Drawn from what was sold, which a change of account cannot clear.
     const r = state.sold ?? state.review;
-    return `<h3 class="list-title">Sold #${esc(state.tokenId)}</h3><p class="list-done" role="status">You sold into the ${esc(pandoCopy(r.label))} and received <b>${esc(formatEth(r.amounts.sellerWei))} ${esc(shownCurrency(r.currency))}</b>. The NFT has left your wallet.</p>`;
+    if (!r.moved) return `<p role="status">Transaction confirmed. The receipt did not verify the transfer of #${esc(state.tokenId)}. Check the transaction in your wallet.</p>`;
+    const paid = r.receivedWei != null ? `You received <b>${esc(formatEth(r.receivedWei))} ${esc(shownCurrency(r.currency))}</b> before gas.`
+      : `The receipt does not report the amount paid. The reviewed minimum was ${esc(formatEth(r.amounts.minimumWei))} ${esc(shownCurrency(r.currency))} before gas.`;
+    return `<h3 class="list-title">Sold #${esc(state.tokenId)}</h3><p class="list-done" role="status">The receipt shows your NFT left your wallet. ${paid}</p>`;
   }
   if (state.sent && !state.options[0]) return `<h3 class="list-title">Sell now</h3>${sentMarkup(state.sent, "sell")}<p class="purchase-status" role="status" aria-live="polite">${esc(pandoCopy(state.notice))}</p>`;
   if (state.phase === "loading") return `<h3 class="list-title">Sell now</h3><p class="note">Finding the best offer across venues…</p>`;
@@ -59,14 +65,14 @@ export function sellMarkup(state) {
     return `<h3 class="list-title">Sell now</h3><p class="note">${gaps ? "Offer availability is unknown for some sources." : state.dropped.length ? "No offer for this NFT passed its check just now." : "No offer for this NFT can be sold into here right now."}</p>${dropped}${gaps}`;
   }
   const busy = ["reviewing", "approving", "selling"].includes(state.phase);
-  const r = state.review;
+  const r = state.review?.reviewExpiresAt > Date.now() / 1000 ? state.review : null;
   const a = r?.amounts ?? best;
   const currency = r?.currency ?? best.currency;
   const current = state.options.filter((o) => !o.expiresAt || o.expiresAt * 1000 > Date.now());
   if (current[0] !== best && !state.sent && state.phase === "idle") {
     return `<h3 class="list-title">Sell now</h3><p class="note">The previous offer expired.</p><button type="button" class="btn" data-sell-action="refresh">Refresh offers</button>`;
   }
-  const proceeds = (o) => BigInt((o === best && r ? r.amounts : o).sellerWei);
+  const proceeds = (o) => BigInt(walletProceeds(o === best && r ? r.amounts : o));
   const ranked = current.sort((a, b) => proceeds(a) < proceeds(b) ? 1 : proceeds(a) > proceeds(b) ? -1 : 0);
   const who = best.maker ? ` from ${esc(short(best.maker))}` : "";
   const scope = best.scope === "trait"
@@ -77,8 +83,8 @@ export function sellMarkup(state) {
   const os = ranked.find((o) => o.venue === "opensea" && o !== best);
   const rest = ranked.filter((o) => o !== best);
   const next = [...rest.slice(0, 3), ...(os && !rest.slice(0, 3).includes(os) ? [os] : [])];
-  const others = next.map((o) => `<li><span>${esc(pandoCopy(o.label))}</span><span>${esc(roughEth(o.sellerWei))} ${esc(shownCurrency(o.currency))}</span></li>`).join("");
-  const shown = r ? r.amounts.sellerWei : best.sellerWei;
+  const others = next.map((o) => `<li><span>${esc(pandoCopy(o.label))}</span><span>${esc(roughEth(walletProceeds(o)))} ${esc(shownCurrency(o.currency))}</span></li>`).join("");
+  const shown = walletProceeds(r?.amounts ?? best);
   const free = best.venue === "hub" ? "" : pandoCopy(" · No Pando fee");
   let action;
   if (state.sent) action = sentMarkup(state.sent, "sell");
@@ -89,9 +95,9 @@ export function sellMarkup(state) {
   // After the review the amounts are what the wallet will be asked to accept, so they are shown in full, not folded away.
   let step = "";
   if (state.sent || !state.walletEnabled) step = "";
-  else if (r?.approval) step = `<p class="note">${esc(r.approval.label)}. One transaction; you pay its gas. Simulated with the sale that follows.</p>`;
+  else if (r?.approval) step = `<p class="note">Allow ${esc(state.spender)} to transfer NFT #${esc(state.tokenId)}. This approval covers this NFT only.${["hub", "opensea"].includes(r.venue) ? " It can also fill an unexpired OpenSea order you signed for this NFT." : ""} You pay the gas for this approval. The review simulates it together with the sale.</p>`;
   else if (r) {
-    const floor = r.amounts.minimumWei !== r.amounts.sellerWei ? ` If the pool moves first, you receive at least ${esc(formatEth(r.amounts.minimumWei))} ${esc(shownCurrency(currency))} or the sale reverts.` : "";
+    const floor = r.amounts.minimumWei !== shown ? ` If the pool moves first, you receive at least ${esc(formatEth(r.amounts.minimumWei))} ${esc(shownCurrency(currency))} or the sale reverts.` : "";
     step = `<p class="note">Simulated just now from your wallet: the NFT leaves it and you receive the amount above, in ${esc(shownCurrency(currency))}.${floor} You pay the gas.</p>`;
   }
   const note = r?.note ? `<p class="note">${esc(pandoCopy(r.note))}</p>` : "";
@@ -181,30 +187,39 @@ export class SellFlow {
     this.loaded = true;
     this.phase = "idle";
   }
-  /** Checks the best offer; if it fails, drops it and checks the next. */
+  /** A price or venue that replaces the selected one needs another review press. */
   async reviewSale() {
+    const best = this.options[0], seller = this.account;
+    if (this.phase !== "idle" || !best || !this.walletEnabled || seller !== this.owner) return;
     this.phase = "reviewing";
+    this.review = null;
     this.notice = "";
     this.changed();
-    while (this.options.length) {
-      const best = this.options[0];
-      try {
-        this.review = await this.post(`${this.url}/review`, { seller: this.account, venue: best.venue, id: best.id });
-        this.notice = this.review.approval ? "First allow the venue to move this NFT." : "Check the amount, then sell.";
-        break;
-      } catch (error) {
-        this.review = null;
-        this.dropped.push({ key: optionKey(best), label: best.label, sellerWei: best.sellerWei, currency: best.currency, reason: failure(error, "") });
-        this.options = this.options.slice(1);
-        this.notice = this.options.length ? `That offer failed its check; checking the next best.` : "";
-        this.changed();
+    try {
+      const plan = await this.post(`${this.url}/review`, { seller, venue: best.venue, id: best.id });
+      if (this.options[0] !== best || this.account !== seller) return;
+      this.spender = checkSalePlan(plan, best, this);
+      if (BigInt(walletProceeds(plan.amounts)) < BigInt(walletProceeds(best))) {
+        this.options[0] = { ...best, ...plan.amounts };
+        this.notice = "The price fell. Review the new amount before selling.";
+      } else {
+        this.review = plan;
+        this.notice = plan.approval ? "First allow the venue to move this NFT." : "Check the amount, then sell.";
       }
-    }
-    this.phase = "idle";
-    this.changed();
+    } catch (error) {
+      if (this.options[0] !== best || this.account !== seller) return;
+      this.dropped.push({ key: optionKey(best), label: best.label, sellerWei: walletProceeds(best), currency: best.currency, reason: failure(error, "") });
+      this.options = this.options.slice(1);
+      this.notice = this.options.length ? "That offer is unavailable. Review the next offer at the price shown." : "";
+    } finally { this.phase = "idle"; this.changed(); }
+  }
+  checkReviewed(plan) {
+    if (plan !== this.review || this.owner !== this.account || !this.walletEnabled) throw new Error("Review this sale again.");
+    return checkSalePlan(plan, this.options[0], this);
   }
   async approve() {
-    if (!this.review?.approval || !this.provider || refreshSent(this)) return;
+    const plan = this.review;
+    if (!plan?.approval || !this.provider || this.phase !== "idle" || refreshSent(this)) return;
     const wallet = pinned(this.provider);
     // The sender is the account this operation started on, never the connection when the hash arrives.
     const from = wallet.account ?? this.account;
@@ -212,18 +227,24 @@ export class SellFlow {
     this.notice = "Confirm the approval in your wallet.";
     this.changed();
     try {
+      this.checkReviewed(plan);
       await checkWallet(wallet, this.account);
-      const { outcome, sent } = await sendTracked(this, wallet, { from, kind: "approval", what: "approval", tx: this.review.approval });
+      this.checkReviewed(plan);
+      const { outcome, sent } = await sendTracked(this, wallet, { from, kind: "approval", what: "approval", tx: plan.approval, extra: { option: optionKey(plan) } });
       this.phase = "idle";
       return await this.settled(outcome, sent);
-    } catch (error) { this.notice = failure(error, "Nothing was sold."); }
+    } catch (error) { this.review = null; this.notice = failure(error, "Nothing was sold."); }
     this.phase = "idle";
     this.changed();
   }
   /** What follows a held transaction's outcome. A transaction still unresolved stays held (sent.js). */
   async settled(outcome, sent) {
-    if (outcome === "confirmed" && sent.kind === "approval") { this.review = null; return this.reviewSale(); }
-    if (outcome === "confirmed" && sent.kind === "sale") { this.sold = sent.sold; this.phase = "sold"; this.notice = ""; }
+    if (outcome === "confirmed" && sent.kind === "approval") {
+      this.review = null;
+      if (this.options[0] && optionKey(this.options[0]) === sent.option) return this.reviewSale();
+      this.notice = "Approval confirmed. Review the current offer.";
+    }
+    if (outcome === "confirmed" && sent.kind === "sale") { this.sold = { ...sent.sold, ...receiptSale(this.confirmedReceipt, this, sent.sold.currency, sent.sold.venue) }; this.phase = this.sold.moved ? "sold" : "confirmed"; this.notice = ""; }
     else if ((outcome === "failed" || outcome === "replaced") && sent.kind === "sale") {
       // The price or the offer may have moved: show the offers again, freshly read.
       const notice = this.notice;
@@ -252,7 +273,7 @@ export class SellFlow {
   async sell() {
     const r = this.review;
     const tx = r?.transaction;
-    if (!tx || !this.provider || refreshSent(this)) return;
+    if (!tx || !this.provider || this.phase !== "idle" || refreshSent(this)) return;
     const wallet = pinned(this.provider);
     // The sender is the account this operation started on, never the connection when the hash arrives.
     const from = wallet.account ?? this.account;
@@ -260,7 +281,10 @@ export class SellFlow {
     this.notice = "Confirm the sale in your wallet.";
     this.changed();
     try {
+      const inspected = this.checkReviewed(r);
       await checkWallet(wallet, this.account);
+      await checkSaleHash(wallet, inspected, r.id);
+      this.checkReviewed(r);
       const sold = { venue: r.venue, id: r.id, remainingQuantity: this.options[0]?.remainingQuantity ?? 1,
         quoteExpiresAt: this.options[0]?.expiresAt,
         label: r.label, amounts: r.amounts, currency: r.currency };
@@ -290,7 +314,7 @@ async function postJson(url, body) {
 export function mountSell(host, { document: doc = document, window: win = window } = {}) {
   if (!host || host.dataset.mounted === "1") return null;
   const { sellBase: base, sellToken: tokenId, sellOwner: owner } = host.dataset;
-  if (!base || !UINT.test(tokenId ?? "") || !ADDRESS.test(owner ?? "")) return null;
+  if (!walletFormContext(doc, base) || !UINT.test(tokenId ?? "") || !ADDRESS.test(owner ?? "")) return null;
   host.dataset.mounted = "1";
   const storage = (() => { try { return win.sessionStorage ?? pageStorage; } catch { return pageStorage; } })();
   let expiryTimer;
@@ -301,7 +325,7 @@ export function mountSell(host, { document: doc = document, window: win = window
       state.announced = true;
       win.dispatchEvent(new CustomEvent("hub:sold", { detail: { owner: state.owner, tokenId, sale: state.sold } }));
     }
-    const next = Math.min(...state.options.map((o) => o.expiresAt * 1000).filter((at) => at > Date.now()));
+    const next = Math.min(...[state.review?.reviewExpiresAt, ...state.options.map(o => o.expiresAt)].map(at => at * 1000).filter(at => at > Date.now()));
     if (Number.isFinite(next)) expiryTimer = setTimeout(() => { if (host.isConnected) render(state); }, Math.min(next - Date.now(), 2147483647));
   };
   const flow = new SellFlow({ base, tokenId, owner, provider: walletProvider(win), post: postJson, storage, onChange: render });

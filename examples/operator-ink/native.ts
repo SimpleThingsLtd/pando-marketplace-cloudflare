@@ -26,6 +26,10 @@ const limited = () => Response.json({ error: "Too many Ink requests. Retry in a 
 
 const makerQuery = cancellation.shape.account;
 
+function pastFeeWallet(env: InkSettings) {
+  return env.SUSPEND_PAST_FEE_LISTINGS === "true" ? (inkSettings(env).feeRecipient ?? "") : undefined;
+}
+
 export async function nativePage(env: InkSettings, host: NativeHost, after: string | null, maker?: string) {
   if (after !== null) hash.parse(after);
   const page = await host.store.page(after);
@@ -45,9 +49,9 @@ export async function nativePage(env: InkSettings, host: NativeHost, after: stri
   let unavailable = false;
   const rows = await Promise.all(candidates.map(async row => {
     let state: Awaited<ReturnType<typeof health>> | "unverified";
-    try { state = await health(h, row); }
+    try { state = await health(h, row, host.store, pastFeeWallet(env)); }
     catch { unavailable = true; state = "unverified"; }
-    if (state === "closed") return [];
+    if (state === "closed" || (!maker && state === "suspended")) return [];
     return [describe(row, state)];
   }));
   await canonical(h);
@@ -55,7 +59,7 @@ export async function nativePage(env: InkSettings, host: NativeHost, after: stri
     ...inventoryObservation(Date.now(), h.now * 1000) };
 }
 
-export async function nativeRoute(request: Request, env: InkSettings, host?: NativeHost, cancelOnly = false) {
+export async function nativeRoute(request: Request, env: InkSettings, host?: NativeHost) {
   const url = new URL(request.url);
   const action = url.pathname.slice(nativeBase.length);
   const writing = request.method === "POST";
@@ -99,15 +103,10 @@ export async function nativeRoute(request: Request, env: InkSettings, host?: Nat
     const h = await inkHead(inkClient(env.INK_RPC_URL));
     let result;
     switch (parsed.action) {
-      case "/prepare": result = await prepare(h, parsed.input, policy, url.origin); break;
+      case "/prepare": result = await prepare(h, parsed.input, policy, url.origin, host.store); break;
       case "/submit": result = await submit(h, parsed.input, policy, url.origin, host.store); break;
-      case "/buy": result = await buy(h, parsed.input, host.store); break;
-      case "/cancel": {
-        const plan = await cancel(h, parsed.input, host.store);
-        const { signature: _signature, ...listing } = plan.listing;
-        result = cancelOnly ? { ...plan, listing } : plan;
-        break;
-      }
+      case "/buy": result = await buy(h, parsed.input, host.store, pastFeeWallet(env)); break;
+      case "/cancel": result = await cancel(h, parsed.input, host.store); break;
       case "/cancel-draft": result = await cancelDraft(h, parsed.input, url.origin); break;
       case "/receipt": result = await confirm(h, parsed.input, host.store); break;
     }

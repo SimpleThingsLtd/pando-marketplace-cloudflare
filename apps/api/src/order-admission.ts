@@ -580,7 +580,9 @@ const goneMessage = (reason: string) =>
  * the book already held is answered from one snapshot of the book (refused,
  * retryably, if it moved meanwhile); null when the order was newly written.
  */
-export async function afterPublish(env: Env, record: CollectionRecord, id: string, result: { held?: string[]; gone?: { id: string; reason: string }[] }, refuse: (message: string) => never) {
+export async function afterPublish(env: Env, record: CollectionRecord, id: string, result: { refused?: { id: string; reason: string }[]; held?: string[]; gone?: { id: string; reason: string }[] }, refuse: (message: string) => never) {
+  const refused = result.refused?.find(row => row.id === id);
+  if (refused) return refuse(refused.reason);
   const gone = result.gone?.find((g) => g.id === id);
   if (gone) return refuse(goneMessage(gone.reason));
   if (!result.held?.includes(id)) return null;

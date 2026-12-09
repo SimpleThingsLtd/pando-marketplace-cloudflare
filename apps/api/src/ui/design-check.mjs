@@ -426,8 +426,10 @@ function checkCss(problems, design, file, text, files) {
   // The test-network notice (public/chains.js testnetBanner) belongs to the engine: a design may not
   // name it by class, attribute or id, however the name is escaped.
   const unescaped = text.replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16) || 0xfffd))
+    .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_, hex) => String.fromCodePoint(Math.min(Number.parseInt(hex, 16), 0x10ffff) || 0xfffd))
     .replace(/\\(.)/g, '$1');
+  const protectedLink = /theme-links/i.exec(unescaped);
+  if (protectedLink) problem(problems, design, file, lineAt(unescaped, protectedLink.index), "The engine styles the theme-links navigation and its external link labels.");
   const named = /testnet|pando-testnet-notice/i.exec(unescaped);
   if (named) problem(problems, design, file, 1, 'A stylesheet cannot name the test-network notice (testnet-banner, data-testnet, #pando-testnet-notice). The engine shows it on every page of a test-network site.');
   const { addresses, problems: syntax } = cssAddresses(text);

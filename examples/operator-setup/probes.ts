@@ -49,6 +49,9 @@ export const sharedRpcPass = "The shared public RPC answers and can simulate a s
 const wrongChain = "The RPC answered for a different chain. Check the endpoint in your hosting dashboard.";
 const rpcRedirect = "The RPC address redirects. Set RPC_URL to the final address in your hosting dashboard.";
 const inkRpcRedirect = "The RPC address redirects. Set INK_RPC_URL to the final address in your hosting dashboard.";
+const readRpcWrongChain = "READ_RPC_URL answered for a different chain. Set it to an Ethereum mainnet endpoint in your hosting dashboard.";
+const readRpcRedirect = "The read RPC address redirects. Set READ_RPC_URL to the final address in your hosting dashboard.";
+const readRpcUnread = "Couldn't read the chain and latest block from READ_RPC_URL. Retry.";
 const timeout = () => AbortSignal.timeout(5_000);
 const notText = (value: unknown) => value !== undefined && typeof value !== "string";
 
@@ -68,6 +71,9 @@ export function fixedProbe(kind: keyof typeof probeCopy, result: ProbeResult, se
   if (kind === "rpc" && state === "fail" && result.sentence === (settings?.chainId === 57073 ? inkRpcRedirect : rpcRedirect)) {
     return { state, sentence: result.sentence };
   }
+  if (kind === "rpc" && settings?.chainId === 1 &&
+      ((state === "fail" && (result.sentence === readRpcWrongChain || result.sentence === readRpcRedirect)) ||
+       (state === "unread" && result.sentence === readRpcUnread))) return { state, sentence: result.sentence };
   return { state, sentence: probeCopy[kind][state] };
 }
 
@@ -76,6 +82,7 @@ const receiver = "0x28124a2244756ab5460b221c8a83f47b9a2c377a";
 const topic = (address: string) => "0x" + address.slice(2).padStart(64, "0");
 const transfer = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const quantity = /^0x(?:0|[1-9a-f][0-9a-f]*)$/i;
+const isQuantity = (value: unknown): value is string => typeof value === "string" && quantity.test(value);
 
 function tracedTransfer(value: unknown): boolean {
   if (!Array.isArray(value) || value.length !== 1) return false;
@@ -176,7 +183,7 @@ export function openSeaProbe(key: string | undefined, fetcher: typeof fetch = fe
 
 /** Uses only the deployment's endpoint. The one-wei transfer exists only in the simulation. */
 export function rpcProbe(
-  endpoints: { ethereum?: string; ink?: string; sharedEthereum?: boolean }, fetcher: typeof fetch = fetch,
+  endpoints: { ethereum?: string; ethereumRead?: string; ink?: string; sharedEthereum?: boolean }, fetcher: typeof fetch = fetch,
 ): SetupProbes["rpc"] {
   return async settings => {
     const ink = settings.chainId === 57073;
@@ -187,8 +194,8 @@ export function rpcProbe(
     if (!endpoint) return { state: "missing", sentence: ink ? inkRpcMissing : probeCopy.rpc.missing };
     const signal = timeout();
     const redirected = new Error("RPC redirected.");
-    async function read(method: string, params: unknown[] = []) {
-      const response = await fetcher(endpoint!, {
+    async function read(method: string, params: unknown[] = [], url = endpoint!) {
+      const response = await fetcher(url, {
         method: "POST", headers: { "Content-Type": "application/json" }, redirect: "manual", signal,
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       });
@@ -202,10 +209,21 @@ export function rpcProbe(
     }
     try {
       const chain = (await read("eth_chainId")).value;
-      if (typeof chain !== "string" || !quantity.test(chain)) return result("unread");
+      if (!isQuantity(chain)) return result("unread");
       if (BigInt(chain) !== BigInt(settings.chainId)) return { state: "fail", sentence: wrongChain };
+      if (settings.chainId === 1 && endpoints.ethereumRead && endpoints.ethereumRead !== endpoint) {
+        try {
+          const readChain = (await read("eth_chainId", [], endpoints.ethereumRead)).value;
+          if (!isQuantity(readChain)) return { state: "unread", sentence: readRpcUnread };
+          if (BigInt(readChain) !== 1n) return { state: "fail", sentence: readRpcWrongChain };
+          const readBlock = (await read("eth_blockNumber", [], endpoints.ethereumRead)).value;
+          if (!isQuantity(readBlock)) return { state: "unread", sentence: readRpcUnread };
+        } catch (error) {
+          return error === redirected ? { state: "fail", sentence: readRpcRedirect } : { state: "unread", sentence: readRpcUnread };
+        }
+      }
       const block = (await read("eth_blockNumber")).value;
-      if (typeof block !== "string" || !quantity.test(block)) return result("unread");
+      if (!isQuantity(block)) return result("unread");
       const simulated = await read("eth_simulateV1", [{
         validation: false, traceTransfers: true,
         blockStateCalls: [{

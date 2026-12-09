@@ -13,14 +13,14 @@ export class ConfigurationError extends Error {
   }
 }
 
-export function ethereumRpcUrl(value: unknown): string | undefined {
+export function ethereumRpcUrl(value: unknown, field: "RPC_URL" | "READ_RPC_URL" = "RPC_URL"): string | undefined {
   if (value !== undefined && typeof value !== "string") {
-    throw new ConfigurationError({ field: "RPC_URL", message: notTextCopy.RPC_URL });
+    throw new ConfigurationError({ field, message: `${field} is not text. Set it again in your hosting dashboard.` });
   }
   const url = value?.trim();
   if (!url) return undefined;
   if (!isHttpsRpcUrl(url)) {
-    throw new ConfigurationError({ field: "RPC_URL", message: "RPC_URL must be an HTTPS URL. Set it again in your hosting dashboard." });
+    throw new ConfigurationError({ field, message: `${field} must be an HTTPS URL. Set it again in your hosting dashboard.` });
   }
   return url;
 }
@@ -46,7 +46,7 @@ export function configurationChecks(issues: ConfigurationIssue[]) {
 }
 
 export function configurationCheck(field: string): Check {
-  if (field === "RPC_URL" || field === "INK_RPC_URL") return "rpc";
+  if (field === "RPC_URL" || field === "READ_RPC_URL" || field === "INK_RPC_URL") return "rpc";
   if (field === "OPENSEA_API_KEY") return "key";
   if (field === "DATABASE_URL" || field === "MEDIA" || field === "SETTINGS") return "storage";
   if (field === "BOOK" || field === "REGISTRY") return "book";

@@ -183,6 +183,9 @@ export function cssAddresses(text) {
       top.seen = true;
     }
     if (token.type === 'function') {
+      if (name === 'var' && stack.some(context => context.imageList)) {
+        problems.push({ at: token.at, message: 'A design must give the image address directly inside image-set() or image().' });
+      }
       const fetches = name === 'url' || name === 'src';
       stack.push({ close: ')', name, imageList: ['image-set', '-webkit-image-set', 'image'].includes(name), fetches, seen: false, at: token.at });
     } else if (token.type in OPENERS) {

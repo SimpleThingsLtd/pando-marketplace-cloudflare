@@ -13,10 +13,15 @@ type Session = { provider: Provider; account: Address; epoch: number };
 const el = (id: string) => document.getElementById("ink-" + id)!;
 const section = document.getElementById("native")!;
 const makerRows = el("maker-rows");
+const listButton = el("list");
+const confirmButton = el("confirm") as HTMLButtonElement;
+const priceAck = el("price-ack") as HTMLInputElement | null;
+const listingChanged = "Listing details changed. Review again.";
 const input = (id: string) => (el(id) as HTMLInputElement).value.trim();
 const status = (message: string) => { el("status").textContent = message; };
 let session: Session | undefined;
 let epoch = 0;
+let listingRevision = 0;
 const observed = new WeakSet<Provider>();
 let review: (() => Promise<void>) | undefined;
 let reviewTimer: ReturnType<typeof setTimeout> | undefined;
@@ -29,8 +34,9 @@ function reset() {
   session = undefined;
   dismiss();
   el("account").textContent = "";
-  makerRows?.replaceChildren();
-  el("maker-pages")?.replaceChildren();
+  makerRows.replaceChildren();
+  el("maker-pages").replaceChildren();
+  el("maker-status").textContent = "";
   for (const button of section.querySelectorAll<HTMLElement>('[data-action="cancel"]')) button.hidden = true;
   status("Reconnect on Ink to review a wallet action.");
 }
@@ -56,14 +62,20 @@ function click(element: HTMLElement, action: () => Promise<void>) {
     finally { busy = false; renderRecovery(); }
   });
 }
-function show(label: string, detail: string, s: Session, expiry: number, action: () => Promise<void>) {
+function show(label: string, detail: string, s: Session, expiry: number, action: () => Promise<void>, priceWarning = false) {
   insist(s === session && Date.now() < expiry, "Review expired. Request a fresh review.");
   el("detail").textContent = detail;
-  el("confirm").textContent = label;
+  confirmButton.textContent = label;
+  confirmButton.disabled = priceWarning;
+  if (priceAck) {
+    priceAck.checked = false;
+    el("price-warning").hidden = !priceWarning;
+  }
   el("review").hidden = false;
   clearTimeout(reviewTimer);
   reviewTimer = setTimeout(() => { dismiss(); status("Review expired. Request a fresh review."); }, expiry - Date.now());
   review = async () => {
+    insist(!priceWarning || priceAck?.checked, "Acknowledge the listing price before continuing.");
     dismiss();
     await check(s);
     insist(Date.now() < expiry, "Review expired. Request a fresh review.");
@@ -115,9 +127,10 @@ async function receiptCheck(saved: Saved, held: TxRecord, txHash: Hex) {
   status(message + " " + txHash);
 }
 
-async function send(s: Session, held: TxRecord & { transaction: Transaction; block: string }, expiry: number) {
+async function send(s: Session, held: TxRecord & { transaction: Transaction; block: string }, expiry: number, checkListing?: () => void) {
   await exclusive(held, async () => {
     await check(s);
+    checkListing?.();
     insist(Date.now() < expiry && /^\d+$/.test(held.block), "Review expired. Request a fresh review.");
     const transaction = { ...held.transaction, chainId: "0xdef1" as const };
     const pending = { ...held, transaction };
@@ -200,7 +213,7 @@ function renderRecovery() {
       b.type = "button"; b.textContent = name; click(b, fn); group.appendChild(b);
     };
     if (held.kind === "draft") {
-      if (held.signature && !makerRows) button("Retry publication", () => exclusive(held, () => publish(connected(), saved, held)));
+      if (held.signature && listButton) button("Retry publication", () => exclusive(held, () => publish(connected(), saved, held)));
       button("Review cancellation", () => reviewDraftCancel(saved, held));
     } else {
       const label = document.createElement("label");
@@ -246,7 +259,10 @@ async function loadMaker(s: Session, after?: string) {
     button.dataset.action = "cancel";
     button.textContent = "Review cancel";
     bindOrderAction(button);
-    item.append(`#${row.tokenId} · ${formatEther(BigInt(row.priceWei))} ETH `, button);
+    const state = row.state === "active" ? "Active" : row.state === "suspended" ? "Suspended" : "Status unverified";
+    const hash = document.createElement("code");
+    hash.textContent = row.orderHash;
+    item.append(`#${row.tokenId} · ${formatEther(BigInt(row.priceWei))} ETH · ${state} · `, hash, " ", button);
     makerRows.append(item);
   }
   const pages = el("maker-pages");
@@ -258,8 +274,8 @@ async function loadMaker(s: Session, after?: string) {
     click(more, () => loadMaker(s, page.next!));
     pages.append(more);
   }
-  status(page.status === "partial" ? "Some listing states could not be read."
-    : !page.next && !makerRows.children.length ? "No open listings found." : "");
+  el("maker-status").textContent = page.status === "partial" ? "Some listing states could not be read."
+    : !page.next && !makerRows.children.length ? "No open listings found." : "";
 }
 
 click(el("connect"), async () => {
@@ -284,7 +300,10 @@ click(el("connect"), async () => {
     row.querySelector<HTMLElement>('[data-action="cancel"]')!.hidden = row.dataset.maker !== account;
   }
   status("");
-  if (makerRows) await loadMaker(s);
+  el("maker-status").textContent = "Loading your listings…";
+  void loadMaker(s).catch(() => {
+    if (s === session) el("maker-status").textContent = "Couldn’t read your listings. Reconnect to retry.";
+  });
 });
 
 const royaltyAbi = parseAbi(["function royaltyInfo(uint256,uint256) view returns(address,uint256)"]);
@@ -293,6 +312,7 @@ async function royalty(s: Session, tokenId: string, price: bigint) {
   await check(s);
   const answer = await s.provider.request({ method: "eth_call", params: [{ to: thinkers.address, data }, "latest"] });
   const [recipient, amountWei] = decodeFunctionResult({ abi: royaltyAbi, functionName: "royaltyInfo", data: answer });
+  insist(amountWei * 10n <= price, "The creator royalty exceeds 10% at this price.");
   insist(recipient.toLowerCase() === splitter, "The royalty recipient changed.");
   return { recipient: splitter, amountWei };
 }
@@ -302,17 +322,37 @@ function payouts(order: OrderComponentsJson, feeBps: number, recipient: string, 
   insist(check.ok, "Signed payouts differ from the reviewed terms.");
   return `Seller ${formatEther(check.sellerWei)} ETH to ${order.offerer}. Operator fee ${formatEther(check.feeWei)} ETH${check.feeWei ? " to " + recipient : ""}. Creator royalty ${formatEther(check.royaltyWei)} ETH to ${splitter}.`;
 }
-if (el("list")) click(el("list"), async () => {
+function lowestFixedAsk() {
+  const raw = document.getElementById("inventory")?.dataset.fixedEthAsks ?? "[]";
+  const now = Date.now();
+  let lowest: { wei: bigint; until: number } | undefined;
+  for (const [price, until] of JSON.parse(raw) as [string, number][]) {
+    if (until <= now) continue;
+    const wei = BigInt(price);
+    if (wei <= 0n) continue;
+    if (!lowest || wei < lowest.wei || (wei === lowest.wei && until > lowest.until)) {
+      lowest = { wei, until };
+    }
+  }
+  return lowest;
+}
+if (listButton) click(listButton, async () => {
   dismiss();
   const s = connected();
-  const tokenId = input("token"), price = input("price"), days = Number(input("days"));
+  const revision = listingRevision;
+  const tokenId = input("token"), price = input("price"), duration = input("days");
+  const days = Number(duration);
+  const checkListing = () => insist(revision === listingRevision && tokenId === input("token") &&
+    price === input("price") && duration === input("days"), listingChanged);
   insist(/^(0|[1-9]\d{0,77})$/.test(tokenId) && /^\d+(\.\d{1,18})?$/.test(price) && parseEther(price) > 0n, "Enter a token ID and a positive ETH price with at most 18 decimals.");
   const priceWei = parseEther(price);
   checkFree({ account: s.account, tokenId }, "draft");
   const req = { maker: s.account, tokenId, priceWei: String(priceWei), days };
   const plan = await api("prepare", req);
+  checkListing();
   const feeBps = Number(section.dataset.feeBps), feeRecipient = section.dataset.feeRecipient || zeroAddress;
   const creator = await royalty(s, tokenId, priceWei);
+  checkListing();
   const order: OrderComponentsJson = plan.typedData.message;
   const start = plan.intent.start;
   insist(Number.isSafeInteger(start) && Math.abs(Date.now()/1000 - start) < 90 && [1,7,30].includes(days), "Unexpected listing period.");
@@ -322,21 +362,27 @@ if (el("list")) click(el("list"), async () => {
     startTime: start, endTime: start + days * 86400, conduitKey: zeroHash });
   insist(toHex(BigInt(typed.message.salt), { size: 32 }).startsWith(orderNamespace(location.origin, plan.intent.draftNonce)) &&
     orderHash(typed.message) === plan.orderHash && orderHash(order) === plan.orderHash, "Ink order differs from your selected NFT or price.");
-  const summary = `List THINKERS_ #${tokenId} on Ink at ${price} ETH for ${days} days. ` + payouts(typed.message, feeBps, feeRecipient, creator);
+  const reference = lowestFixedAsk();
+  const comparison = reference ? `The lowest fresh fixed ETH ask on the loaded pages is ${formatEther(reference.wei)} ETH.` :
+    "No fresh fixed ETH ask is available on the loaded pages.";
+  const priceWarning = Boolean(reference && priceWei * 100n < reference.wei * 80n);
+  const expiry = Math.min(plan.validUntil, reference?.until ?? Infinity);
+  const summary = `List THINKERS_ #${tokenId} on Ink at ${price} ETH for ${days} days. ${comparison} ` + payouts(typed.message, feeBps, feeRecipient, creator);
   if (plan.approval) {
     const tx = approvalTx(s.account, tokenId);
     checkedTx(plan.approval, tx);
-    show("Approve one NFT", summary + ` Approve Seaport ${exchange} to transfer #${tokenId}. This replaces its current token approval (${plan.previousApproval}) and costs gas.`, s, plan.validUntil, async () => {
-      await send(s, { kind: "approval", account: s.account, tokenId, transaction: tx, block: plan.block }, plan.validUntil);
-    });
+    show("Approve one NFT", summary + ` Approve Seaport ${exchange} to transfer #${tokenId}. The approval can also fill existing orders signed for this NFT. This replaces its current token approval (${plan.previousApproval}) and costs gas.`, s, expiry, async () => {
+      await send(s, { kind: "approval", account: s.account, tokenId, transaction: tx, block: plan.block }, expiry, checkListing);
+    }, priceWarning);
   } else {
-    show("Sign listing", summary + " Anyone may fill this order until expiry or on-chain cancellation.", s, plan.validUntil, async () => {
+    show("Sign listing", summary + " Anyone may fill this order until expiry or on-chain cancellation.", s, expiry, async () => {
       const types = { ...EIP712_ORDER_TYPES, EIP712Domain: getTypesForEIP712Domain({ domain: typed.domain }) };
       const draft: DraftRecord = { kind: "draft", account: s.account, tokenId, orderHash: plan.orderHash, order: typed.message,
         intent: { ...req, days: days as 1 | 7 | 30, start, salt: typed.message.salt, draftNonce: plan.intent.draftNonce } };
       await exclusive(draft, async () => {
         await check(s);
-        insist(Date.now() < plan.validUntil, "Review expired. Request a fresh review.");
+        checkListing();
+        insist(Date.now() < expiry, "Review expired. Request a fresh review.");
         const saved = save(draft);
         let signature;
         try { signature = await s.provider.request({ method: "eth_signTypedData_v4", params: [s.account, JSON.stringify({ ...typed, types })] }); }
@@ -349,7 +395,7 @@ if (el("list")) click(el("list"), async () => {
         update(saved, signed);
         await publish(s, saved, signed);
       });
-    });
+    }, priceWarning);
   }
 });
 
@@ -389,6 +435,11 @@ function bindOrderAction(button: HTMLElement) {
   });
 }
 for (const button of section.querySelectorAll<HTMLElement>("[data-action]")) bindOrderAction(button);
-click(el("confirm"), async () => { if (review) await review(); });
-for (const field of ["token", "price", "days"]) el(field)?.addEventListener("input", dismiss);
+click(confirmButton, async () => { if (review) await review(); });
+priceAck?.addEventListener("change", () => { confirmButton.disabled = !priceAck.checked; });
+for (const field of ["token", "price", "days"]) el(field)?.addEventListener("input", () => {
+  listingRevision++;
+  if (review) status(listingChanged);
+  dismiss();
+});
 el("close").addEventListener("click", dismiss);

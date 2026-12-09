@@ -1,4 +1,7 @@
+import { secureTransport } from "../../apps/api/src/transport.ts";
+import { attemptKey } from "../../apps/api/src/attempt-key.ts";
 import { nativeBase } from "../operator-ink/native.ts";
+import { NativeRefused } from "../operator-ink/native-chain.ts";
 import { purchasePath } from "../operator-ink/purchase-route.ts";
 import { MarketChainError, inkSettings, selectMarketChain, thinkers, type MarketChain } from "../operator-ink/config.ts";
 import { chainOf, usesOrderBooks } from "../../apps/api/public/chains.js";
@@ -86,6 +89,10 @@ const handlers = {
     const url = new URL(request.url);
     const path = url.pathname;
     if ([SETUP_PATH, CLAIM_PATH, STATUS_PATH, OPTIONS_PATH, OPENSEA_PATH].includes(path)) return (await cloudflareSetup(request, raw, ctx, measure))!;
+    // The operator data console can open before marketplace setup and on Ink.
+    // Its unversioned wallet modules revalidate just like its payment script.
+    if (!url.search && ["/wallet.js", "/wallet-provider.js", "/chains.js", "/page-context.js"].includes(path) &&
+        ["GET", "HEAD"].includes(request.method)) return raw.ASSETS.fetch(request);
     if (["/operator-payment.js", "/operator-setup.js", "/fonts/hanken-grotesk.woff2"].includes(path) && ["GET", "HEAD"].includes(request.method)) {
       return raw.ASSETS.fetch(request);
     }
@@ -184,25 +191,31 @@ const handlers = {
         if (result === "too_large") return failure(413, "Request too large.");
       }
       if (chainId === 57073 && !dataRoute) {
-        if (["/ink-native.js", "/market-data.js", "/venues/opensea-mark-black.svg", "/venues/opensea-mark-white.svg"].includes(path) &&
+        if (["/ink-native.js", "/wallet-codec-bundle.js", "/market-data.js", "/venues/opensea-mark-black.svg", "/venues/opensea-mark-white.svg"].includes(path) &&
             ["GET", "HEAD"].includes(request.method)) return raw.ASSETS.fetch(request);
         inkSettings(raw);
-        if ((request.method === "GET" && ["/", "/index.html", "/c/thinkers_"].includes(path)) || preparesOrder || admission) {
+        if ((request.method === "GET" && ["/", "/index.html", "/c/thinkers_"].includes(path)) || path === nativeBase || path.startsWith(nativeBase + "/")) {
           await ensurePlacement();
         }
         if (((request.method === "GET" && ["/", "/index.html", "/c/thinkers_", "/api/ink/market"].includes(path)) ||
             (request.method === "POST" && (path === purchasePath || path === purchasePath + "/receipt"))) &&
-            raw.CHAIN_READS && !(await raw.CHAIN_READS.limit({ key: request.headers.get("cf-connecting-ip") ?? "unknown" })).success) {
+            raw.CHAIN_READS && !(await raw.CHAIN_READS.limit({ key: attemptKey(request.headers.get("cf-connecting-ip")) })).success) {
           return new Response("Too many market reads. Retry in a minute.", { status: 429, headers: { "Retry-After": "60" } });
         }
-        const key = request.headers.get("cf-connecting-ip") ?? "unknown";
+        const key = attemptKey(request.headers.get("cf-connecting-ip"));
         const store = raw.MEDIA && inkR2(raw.MEDIA);
         const orderSite = site;
-        const nativeStore: NativeStore | undefined = store && orderSite && admission === "ink"
-          ? { ...store, insert: async order => admitted(await orderSite.admitInk(deployment.orderBinding, order)) }
-          : store;
-        return publish(await inkMarket(request, raw, raw.MEDIA && (raw.INK_RPC_URL || admission === "ink") ? {
-          store: nativeStore!,
+        const nativeStore: NativeStore | undefined = store && orderSite ? {
+          ...store, exposure: (maker, tokenId) => orderSite.inkExposure(maker, tokenId),
+          observe: (id, state) => orderSite.observeInk(id, state),
+          insert: async order => {
+            const result = admitted(await orderSite.admitInk(deployment.orderBinding, order));
+            if (typeof result === "object") throw new NativeRefused(result.refused);
+            return result;
+          },
+        } : undefined;
+        return publish(await inkMarket(request, raw, nativeStore && (raw.INK_RPC_URL || admission === "ink") ? {
+          store: nativeStore,
           checkNewOrder: admission === "ink" ? checkNewOrder : undefined,
           allow: async wallet => (await (wallet ? raw.WALLET_READS : raw.CHAIN_READS)?.limit({ key }))?.success === true,
         // raw is the effective deployment here: a stored settings record has
@@ -223,14 +236,15 @@ const handlers = {
       let collections: string[] = [];
       try { collections = chainId === 57073 ? [thinkers.address] : selectedCollections(raw).map(pin => pin.address); } catch { /* incomplete setup */ }
       const key = (address: string, kind: string) => {
-        if (!collections.includes(address)) throw new Error("Collection outside this marketplace.");
         const network = chainId === 57073 ? "ink" : "ethereum";
+        if (kind === "activation") return `operator-data/${network}/activation/${address}`;
+        if (!collections.includes(address)) throw new Error("Collection outside this marketplace.");
         if (kind === "ownership" || kind === "vault-inventory") return `operator-data/${network}/${kind}/${address}.json`;
         if (kind !== "activity") throw new Error("Unknown snapshot kind.");
         return `operator-data/${network}/${address}.json`;
       };
       const response = await operatorData(request, {
-        origin: raw.PANDO_DATA_ORIGIN, adminToken: raw.MARKET_ADMIN_TOKEN,
+        origin: raw.PANDO_DATA_ORIGIN, paymentPolicy: raw.PANDO_DATA_PAYMENT_POLICY, adminToken: raw.MARKET_ADMIN_TOKEN,
         adminAttempts: cloudflareAdminAttempts(request, raw), collections, chainId, storefront: "cloudflare",
         read: async (address: string, kind: string, entry: string) => {
           const base = key(address, kind);
@@ -280,7 +294,7 @@ const handlers = {
       if (opensHome) return showSetup();
       return failure(503, error.message);
     }
-    if (marketplaceAssets.has(path.slice(1)) && ["GET", "HEAD"].includes(request.method)) {
+    if ((marketplaceAssets.has(path.slice(1)) || path === "/wallet-codec-bundle.js") && ["GET", "HEAD"].includes(request.method)) {
       return path.endsWith(".js") ? app.fetch(request, env, ctx) : raw.ASSETS.fetch(request);
     }
     if (!marketplacePath(path, env.operatorMarket.addresses, env.operatorMarket.chainId ?? 1)) {
@@ -301,6 +315,10 @@ const handlers = {
       } catch {
         return failure(503, "Could not read the marketplace settings.");
       }
+    }
+    if (current.placement) {
+      const prefix = env.operatorMarket.chainId + ":";
+      env.priorOrderCollections = Object.keys(current.placement.books).filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
     }
     if (admission === "single" || admission === "bulk") env.checkNewOrder = checkNewOrder;
     const orderSite = site;
@@ -341,7 +359,7 @@ const handlers = {
 
 export function createMarketplaceWorker(measure: Measure = measureCandidate) {
   return {
-    fetch: (request: Request, raw: SetupBindings, ctx: ExecutionContext) => handlers.fetch(request, raw, ctx, measure),
+    fetch: (request: Request, raw: SetupBindings, ctx: ExecutionContext) => secureTransport(request, () => handlers.fetch(request, raw, ctx, measure)),
     scheduled: handlers.scheduled,
   } satisfies ExportedHandler<OperatorBindings>;
 }

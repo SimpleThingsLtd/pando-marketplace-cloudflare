@@ -6,8 +6,14 @@ export const adminTokenRequirement = "Set MARKET_ADMIN_TOKEN to at least 32 rand
 export const settingsStorageUnavailable = "Settings storage is unavailable. Check your hosting dashboard.";
 
 export function usableAdminToken(token: string | undefined) {
-  const trimmed = token?.trim() ?? "";
-  return [...trimmed].length >= 32 ? trimmed : null;
+  if (typeof token !== "string") return null;
+  const trimmed = token.trim();
+  // Accept generated hex, base64 and printable password-manager tokens. A length
+  // check alone also accepts padding, prose, or a short pattern repeated to fit.
+  if (!/^[!-~]{32,512}$/.test(trimmed) || new Set(trimmed).size < 10 ||
+      /^(.{1,32})\1+$/u.test(trimmed) || /(.)\1{7,}/u.test(trimmed)) return null;
+  const groups = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter(group => group.test(trimmed)).length;
+  return /^[a-f0-9]{32,}$/i.test(trimmed) || groups >= 3 ? trimmed : null;
 }
 
 export type AdminAttempts = {

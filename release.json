@@ -1,11 +1,19 @@
 {
+  "buildFiles": [
+    "apps/api/src/ui/design-build.mjs",
+    "apps/api/src/ui/design-check.mjs",
+    "apps/api/src/ui/design-css.mjs",
+    "apps/api/src/ui/reserved-classes.mjs",
+    "examples/cloudflare-marketplace/assets.mjs",
+    "examples/operator-ink/build-wallet.mjs"
+  ],
   "format": 3,
   "name": "pando-marketplace-cloudflare",
   "host": "cloudflare",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "repository": "https://github.com/SimpleThingsLtd/pando-marketplace-cloudflare",
-  "security": false,
-  "changelog": "Cloudflare operators can subscribe to release announcements from the template README or at the end of their site's setup page. Open **Get release updates** and choose **Watch → Custom → Releases** on GitHub.\n\nThis release adds a GitHub workflow that publishes notes in the official template repository. Your weekly updater opens a manual-update issue because a workflow file changed. Review the workflow and run `npm run update -- --allow-files-that-run` to prepare your update branch. Your existing settings continue to work. There are no new secrets or data migrations.",
+  "security": true,
+  "changelog": "This update is for Cloudflare operators running a marketplace on Ethereum, Sepolia or Ink. Your site receives the changes when you deploy the update.\n\nThe wallet review checks the order, network, spender and amounts for the selected action. A price or quantity edit requires a fresh review. A bulk listing checks each selected NFT, payout and seven-day expiry before signing. On Ethereum, a new WETH approval requests the bid total and Sell now asks for an approval for one NFT when needed. The marketplace checks for outstanding orders, keeps suspended orders hidden, asks the seller to review a replacement offer, and verifies NFT delivery from a purchase receipt. Buyers can scroll through item prices and fees in the mobile cart with the spending limit and confirmation still in view.\n\n### Before you upgrade\n\n- Review the changed build files and their imports as described in the [update guide](docs/marketplace-updates.md). The new manifest records those files for future updates.\n- For mainnet trading with fees or royalties, configure your own HTTPS Ethereum RPC. Set a strong `MARKET_ADMIN_TOKEN` in your dashboard if your current token fails the new check. The setup page explains how to generate one locally.\n- If you buy optional collection data, set `PANDO_DATA_PAYMENT_POLICY` to the provider origin, payment network, USDC recipient and maximum amount you independently confirmed. Recovery of a payment already settled remains available.\n- For a custom domain, check the HTTPS redirect, HSTS and DNS settings in the [operator guide](docs/marketplace-operator.md#secure-your-custom-domain). The Worker update also adds a separate budget for image requests.\n\nExisting order signatures keep their on-chain terms. If an earlier listing should end, its maker must cancel it on-chain or wait for expiry.",
   "files": {
     ".dev.vars.example": {
       "layer": "engine",
@@ -40,7 +48,7 @@
     "CHANGELOG.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "0334dbd3e4e8ba843e3898ce5518ef9790b1d6e880cc76339bdf068eb9bbf23b"
+      "sha256": "726c78c9d9ab430599b4ee1fb6f81fe2ffaa53db1cbdf0d374645212107e34a3"
     },
     "LICENSE": {
       "layer": "engine",
@@ -55,7 +63,7 @@
     "README.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "334f83ef7f00df3ba300d3be77d9a2ae2dd3b70b39043cdb3043acdb680c0dd2"
+      "sha256": "9cb0f7911ae1f78d87124a84b84e2948a2007d92a4f50d104d8cc233e4beac8d"
     },
     "apps/api/package.json": {
       "layer": "engine",
@@ -65,22 +73,22 @@
     "apps/api/public/alerts.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "572757f1c929735753a5fd1f44455dbd0ccee448908c9306e0eb4c595c94b31e"
+      "sha256": "db2ee05c1999f44125ac853d191ceed24bead3ee52ab8e722cd48b23de9845c3"
     },
     "apps/api/public/app.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "6e6548329d9a083adfabfa52b27aa0f96bb67656b097e31a15051a4db2df5216"
+      "sha256": "b43f55b1d2b7ff76a6d862f70f8a7ede4f806aab68ae0482d26e42adabe8a09b"
     },
     "apps/api/public/bulk-listings.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "d77febbd781f2481eb0b3878424ef4409a8226637f1decddc820438ebba89481"
+      "sha256": "739d2db895c99860044303fea925b13db1fd2424b80e0853d9451957185a4d71"
     },
     "apps/api/public/cancel.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "d375f6b854718fa22d56692860058e3b87001b518927515e3d50ca530e005a0b"
+      "sha256": "7be79bdf8d1ed5add666ab473b532a8a537231fa9eba6894eeebdf9836f59c12"
     },
     "apps/api/public/capabilities.js": {
       "layer": "engine",
@@ -95,12 +103,12 @@
     "apps/api/public/chains.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "521089a2ed8708a2da61380f2d6feb117f0c33aa21d848870071e1a987191427"
+      "sha256": "fa34cfab3a6b4a95d020718422d6fce3603551f9decc1f6db2e19247ada307b5"
     },
     "apps/api/public/checkout.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "e671c43f870deb59e8f38e92570db0bc139f6d5b31c5fc5b7b74a40f6ab01744"
+      "sha256": "a4d47bf8c7c231fabbb1f911bb54fb8ba8e7258e72a4f66b2e9c08745c20335d"
     },
     "apps/api/public/depth.js": {
       "layer": "engine",
@@ -125,7 +133,7 @@
     "apps/api/public/hub-offers.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "c522dc94c78d148b5ab834bb6d6e322c9a058cccf4ee32172d6c6755f60b8fe7"
+      "sha256": "c3eac4cb5c72f76a04e70f066b9130ea57d589e89df6a1ea04ff76191d9a8a55"
     },
     "apps/api/public/impact.js": {
       "layer": "engine",
@@ -140,12 +148,12 @@
     "apps/api/public/listing-review.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "0b921c56c1c99e18643a84c7015d67521cdf13fa60aeccf7ffad3a5c90af0142"
+      "sha256": "004a2a78ffddaaa16bb4530ee3525a8925a7ea68a7ee598feb2970a77b7d1f51"
     },
     "apps/api/public/listing.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "3456b8deb3ab682e2f9a4c2e5fa33e3c98ad86884496c4fa2b8a8cbc85518110"
+      "sha256": "1bdef4fda20b83fba2d8e99969a02708e3762d23b164ef6a447963a16bc79357"
     },
     "apps/api/public/market-data.js": {
       "layer": "engine",
@@ -170,27 +178,32 @@
     "apps/api/public/operator-payment.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "3cca175127800116b606b0311e714961685d3f0a46356a7c78254d33fc577a2c"
+      "sha256": "e41953856c7a9944067c3d91b1f87775ab6286acbbccedf4c62862856c32edc4"
+    },
+    "apps/api/public/page-context.js": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "468a2cd1748f1c650ea609f4f3fece811e926e9f7f8c5847a969591a36bfcd45"
     },
     "apps/api/public/render.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "b59ba9ffddee42b2063222f941bcce1112237bbc1496329d2b9c8f11804fb9bf"
+      "sha256": "974743db278aa67532f424e66a983555516f125f0a261db677a86d136f533cc6"
     },
     "apps/api/public/search.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "6c8f7a83bd73464be06f3a367936bfeaa038b63e075915c02ab52075a59ea004"
+      "sha256": "19219db289858b50a696b46877816784b0c04ffa76ab49d7983ad7445b7b75de"
     },
     "apps/api/public/sell.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "386b7905588452609904ac52f292ad0dc39a039f0463ff6199479b3dcfda9b0e"
+      "sha256": "877e4dcc35dcd313567d0eeece4701d5052749af391cbedfc9331d2d3e0450d2"
     },
     "apps/api/public/sent.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "6984d2018024705400f22c0475d7a139f6da565f59d6e177a97bde963abf8b73"
+      "sha256": "b62bc9fbb3d5727fb65a1486ccb114aaa3a8cfa3deee1c88e67a4b785b4ae107"
     },
     "apps/api/public/site-voice.js": {
       "layer": "engine",
@@ -200,7 +213,7 @@
     "apps/api/public/sweep.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "a798023bc2d8b428e489eb6da61ed022b0da161bed40b5b1cd881e86241ed2a6"
+      "sha256": "79092faaa57834e5fe90efe565527db7517401db2c126da8638b139d31c5f5ac"
     },
     "apps/api/public/theme.js": {
       "layer": "engine",
@@ -232,10 +245,15 @@
       "mode": "100644",
       "sha256": "192aef95079ffb7f815128617ff843442567612d2b17a6c68d098d407da261a5"
     },
+    "apps/api/public/wallet-review.js": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "e452000b65ad19249d7f7846a3e72761fc30ccd86a218930c9bd497bf3d1a17e"
+    },
     "apps/api/public/wallet.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "fa4465e8cbea4960a2815cfdb7297c608bcec5dd8d54d3f2560a9b2a6bf28687"
+      "sha256": "9974c5586bb598d74c0aa5f5672db6b99568aaf439ff032c17e562ba03786a11"
     },
     "apps/api/src/activity-store.ts": {
       "layer": "engine",
@@ -255,17 +273,22 @@
     "apps/api/src/book.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "88c04c95a7551468b66de7767ba5341fbc39d255be98b9abbbe62eeb0c08a0b7"
+      "sha256": "3d12aa3d73b344dc33cfaf5ea00fd99d5d2319d716750e1d3824b959c24476f2"
+    },
+    "apps/api/src/bounded-request.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "ace74426a141d116cfd2b3ae45dd7839a9a23cdf86469045adc23a5fe5f48351"
     },
     "apps/api/src/bulk-listings.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "1b43dae62ae5c94ec9d111176581b5c4a667c46d5dca89a1e1f3b408085ae816"
+      "sha256": "979ae1b2b497a5b18d8de46359548f4a5986490cc22194bb095c7763b1b31419"
     },
     "apps/api/src/cancel.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "095a7598a2f027e91a3b0a9776a066c0cea124c7f8e0e4262d31ddbafc0c9209"
+      "sha256": "3b35bef1074be400aec84ff448e330f987b182fd142d357affcdaf80faddad50"
     },
     "apps/api/src/catalogue-store.ts": {
       "layer": "engine",
@@ -285,12 +308,12 @@
     "apps/api/src/collections.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "3d2ce4bc4731deb83a05b4b0c08f1025234654912c31f9d7c03814988538bdfe"
+      "sha256": "88e8f5febeb7d0e78b69c0d5f736fefbf8b7a42da59d9d16cb303f14ea26adef"
     },
     "apps/api/src/env.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "bba291a597abf266df8a02e3ca9ef56efe82727e23ed148385046815bef63025"
+      "sha256": "3d2d79726d31c70459f3973116f65b5f42b0cf4ba0ca05d138d4b7e043a4d27c"
     },
     "apps/api/src/ether-logs.ts": {
       "layer": "engine",
@@ -300,12 +323,12 @@
     "apps/api/src/http.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "50213610c60f5f5056fffd8a6c6eecea2470e279937ead575234db180010f51f"
+      "sha256": "3fa35620572ef4bbad897aa305dc8ebc825fa82d7774eff9602f2e1bdd1f83e3"
     },
     "apps/api/src/hub-offers.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "d9df7b2d79e8cd31ed856887d274ff6eb4e8d5eecbd377a8711549675310687b"
+      "sha256": "7ea2b7576a8368854b4c6d7545635db61e6de1a674045f07ea730dbf95d68a95"
     },
     "apps/api/src/listing-route.ts": {
       "layer": "engine",
@@ -315,7 +338,7 @@
     "apps/api/src/listings.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "8451003eb72dec4dd7222b1f237f388959a8076673644ced63ee8895d4f51050"
+      "sha256": "cf2d764ee0e546945271d2de056f5fdea9f19d341e2ffd45bce7b69efe60b2ab"
     },
     "apps/api/src/marketplace-scheduled.ts": {
       "layer": "engine",
@@ -325,12 +348,12 @@
     "apps/api/src/marketplace.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "2b0ca9974719f381ab95612b57064342a52057a5ddd4fc89c41e0226f21028f9"
+      "sha256": "4666d919ade8fa315614562393b744b33f061fa5204e6c95f86980650b16878e"
     },
     "apps/api/src/media/resolve.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "322802d56356b0fcb94a84664073edc0905062b42034b5daf8b014b55d5248a9"
+      "sha256": "fd26970b1709d2a9bb82727a3531a75f51eb6807b05156348e5732f8c945a249"
     },
     "apps/api/src/media/rows.ts": {
       "layer": "engine",
@@ -370,12 +393,17 @@
     "apps/api/src/order-admission.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "78253ef8ca53f6ac54bc9489d012584ba76beb35d658e31372e9bceacd827c09"
+      "sha256": "2daf2dfd140b28c6c1735814dec294280dbd59c8739d5eb28cd5ef7be47d59b0"
     },
     "apps/api/src/order-health.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "057b2df90a976694bcba28e63c23e1ce8eb0efa266fca17e2e2ffda51613a9c7"
+      "sha256": "a1c10a34b9277142ec358766ebd4d759b18637f9999370278da65324652d39cb"
+    },
+    "apps/api/src/order-limits.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "7287266720f8baafde50392353a056539e6ab57366b56a50cfe27f4b425a8726"
     },
     "apps/api/src/pool-quotes.ts": {
       "layer": "engine",
@@ -387,20 +415,25 @@
       "mode": "100644",
       "sha256": "8814549f7526b33fdd300f823bd401f0d7d6c94ef5bbfafde10fee68d03bb8ad"
     },
+    "apps/api/src/purchase-abi.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "70c8f3206210b6d091b166f4e2a530556e3a752db6b4cbe599f956d554ea9813"
+    },
     "apps/api/src/purchases-opensea.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "ea6b4b16efa3520410612dcd8fd8bd577f444c04b1fed25da32b0d1dcb684ba6"
+      "sha256": "056e90ec3dca6ea80947150c32195cfc242140e2efe2cfe002aea4926e80a510"
     },
     "apps/api/src/purchases-seaport-cart.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "97fe3006022993f66fe421370ef5e52ee0cfa817c67d1827e40d974a221e6390"
+      "sha256": "a106335fdff24165ebd4bab275655ab158ace6db0a68fe62122cd51dd957c84c"
     },
     "apps/api/src/purchases.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "035422496a3d063b73f6d6c63a1ee49829ac0339bb1224182952ba7048f4ee9b"
+      "sha256": "4dd8a23ba047853e6efb0b5d6a3d9248cb121a1cf4ac15fb2a2e740d6eefa470"
     },
     "apps/api/src/registry.ts": {
       "layer": "engine",
@@ -410,12 +443,17 @@
     "apps/api/src/royalties.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "6d657e294b4b66ed0b8155b08038c1a9556fb49a151909d2fe963543f469a2bc"
+      "sha256": "d5c41ea338c372c5a50aa76fca389c7d934e550276105bd335172134ada2a4f6"
     },
     "apps/api/src/sell.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "7f1a9eed0a00ed3dcd95f6d3fe82457c3e7d21ffb702f8d361d44fe6e33a1efe"
+      "sha256": "eecc52bf459ff24e034023c9999c3a6290ebc5345c855f97280a9287db8215bd"
+    },
+    "apps/api/src/socket-limit.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "37f2370276d5a093895702f7de5b6e6beacfba78ebc570002c7d8423dfd7f02a"
     },
     "apps/api/src/sources/liquidity.ts": {
       "layer": "engine",
@@ -462,6 +500,11 @@
       "mode": "100644",
       "sha256": "19f6e9ab0558ec97bd2cdf1056cb6f8fced9a8ad114f6be91540526511641442"
     },
+    "apps/api/src/transport.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "9883fd23566650474cc0d61aef3f33aeccb205fb5413e3ec2b0b53777a82f9bb"
+    },
     "apps/api/src/ui/catalogue.ts": {
       "layer": "engine",
       "mode": "100644",
@@ -485,12 +528,12 @@
     "apps/api/src/ui/design-check.mjs": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "de16cbc66f188a9bb81ee7f53852c1037f17c657936d886857cc929dba38e0c4"
+      "sha256": "9c8d033edf7bcc76b133099ce5dde69eb06f3d95fa04374e5a08d4a0144ccbbb"
     },
     "apps/api/src/ui/design-css.mjs": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "7f30617eb24a50ff09b6f2b4fcccc8892a0dfe8028c27bb32780a9241365ca16"
+      "sha256": "293445e079f4a5972cdd6f9dc12569f868626ea1ddc46f09931b03d1aba01cc2"
     },
     "apps/api/src/ui/design-source.node.mjs": {
       "layer": "engine",
@@ -515,7 +558,7 @@
     "apps/api/src/ui/engine-base.mjs": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "ac2770ee201ab8768d3df617edea0f4948418d116c8b173fbec9d39b72fff162"
+      "sha256": "db28c631ed89050cab98ae047e6292b8b651099b90a173e4d8b26c215caa1e63"
     },
     "apps/api/src/ui/home.ts": {
       "layer": "engine",
@@ -557,6 +600,16 @@
       "mode": "100644",
       "sha256": "c1be42d3faf35201805399f7a14f06b215662744b2f738a403058f9dc2a398fd"
     },
+    "apps/api/src/wallet-codec.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "ccfa953f7674d6e7c59980f555a06e40a9bdbfcf3e9da3d3e54a8a61b3ff22e8"
+    },
+    "apps/api/src/wallet-purchase.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "02a837a89f893207ba184cde082191ed901ef90c1fc230095778dc5523c5626f"
+    },
     "apps/api/src/wallet-store.ts": {
       "layer": "engine",
       "mode": "100644",
@@ -565,12 +618,12 @@
     "apps/api/src/wallet.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "aec5e87a8d77d6fb60e08d2e5beb31c63ed7b1bf72882c6b24d74d724895d248"
+      "sha256": "2ef516ff88c54ac96b28eeefe336ecdde787dca64ec7ee6ea874e44d1b29c44c"
     },
     "check-release.mjs": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "4fde8222928ee65f9ee5bb4ca5e9abe57462dee614900572aa116281600ad8c3"
+      "sha256": "957845e5775b151fa2e7f8f61d763acd6899bfed8511b87c29e879e39ed309c8"
     },
     "docs/marketplace-design.md": {
       "layer": "engine",
@@ -580,37 +633,37 @@
     "docs/marketplace-operator-ink.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "0930fe16714237a98e432bce0570e272516f2edff4097c392e5966ac1c513cba"
+      "sha256": "a037cf31627595c8ed0e232150b9204142cba79762fbb85ad7a9c1b1d6b29f0d"
     },
     "docs/marketplace-operator.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "c48b9bb9e2b30e6e3bcd6b301ba8b84aa171990d621a700194da0ebbbd05a9c2"
+      "sha256": "dfd47ae78c22e80da0c7d0c25be0c65d8dbe9bf327dc9107db4ce9cf902a0044"
     },
     "docs/marketplace-updates.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "bce888a67272461f7f028d2e72982f7e275509de40f0bcde43a2c053b2f1d30a"
+      "sha256": "89fa2ed222b8df6ea26c26c6427f332b797cb011493e93ddd2869a1cd7a784e6"
     },
     "examples/cloudflare-marketplace/_headers": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "5ef25f1f44d78b43e50f9f05aa6d71475161bd690817ea9c363fc880dd6cf96d"
+      "sha256": "40497619e8e31b5e090f2dc4d5a6c23a17b26e390fd9c02c3545bc3bbd6fc428"
     },
     "examples/cloudflare-marketplace/assets.mjs": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "fa2c817247edf5465555becaf29c311c99c047d55890afdf26d64971382b3739"
+      "sha256": "d474fe3cdbd41904b8bd509589848544da59d107010b0412a8052a6f5d300bfd"
     },
     "examples/cloudflare-marketplace/config.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "3dd6e9877ce8906952a76e56a13016d106310d5fc88ac0be681d8e1f173b5fe6"
+      "sha256": "5f5f84ab51e4dfff326e8f4171cc5f815a0851bf4ab0543aa25968fd57c5a749"
     },
     "examples/cloudflare-marketplace/ink-store.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "e6bcd65138384994f2431b62a74666a116b0bcf7310fbd538aef47984dcd7ebe"
+      "sha256": "8e3085a4edd3de9b52e65514a8c73d4562f9e92d39a9acaccbebfea019d4eb58"
     },
     "examples/cloudflare-marketplace/objects.ts": {
       "layer": "engine",
@@ -630,12 +683,12 @@
     "examples/cloudflare-marketplace/settings-store.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "49b8aef22d50d3914fa28770712219b344d4e9851b639b112e39965d6d9294e2"
+      "sha256": "c22b8870b4f63b5f7a59e4c031664ce1e028dd8173f6d502ab62301fead77a62"
     },
     "examples/cloudflare-marketplace/setup.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "ed626e304cfc2dd785b0a3d506b8dd73ad52ed4de0fc6735999bf447bca2bb74"
+      "sha256": "54673d0be02ded70cd00098e70c3665ba07abab3c9644bb6530cf07ebd9d0b0a"
     },
     "examples/cloudflare-marketplace/site-placement.ts": {
       "layer": "engine",
@@ -650,7 +703,7 @@
     "examples/cloudflare-marketplace/worker.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "b125cd1e2e02700395662e9320f6d164c860fba45842e795ad22f24018ab9c0d"
+      "sha256": "4a66ed028fc97f7f1585c9caebb1d2c224fb54dfe367bd7031b7722d2651aea2"
     },
     "examples/operator-data/collections.ts": {
       "layer": "engine",
@@ -660,12 +713,12 @@
     "examples/operator-data/routes.mjs": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "0a189904abe586c373df9acabcfad3bde5e1d0b427eed2dd6f76072bb8394700"
+      "sha256": "125a149464de2d388f100c56e218ad8347527c5098d3a838bc8bb3af9edde89b"
     },
     "examples/operator-data/snapshot-access.mjs": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "4776e9ee4f6cb872cdb8c476ea147d2cb0ad040b3ed2e251c6cd8d67905817d7"
+      "sha256": "784c20259d2960ce825087b190013bfd0eac74a67d751dd11af99af1a380d49c"
     },
     "examples/operator-data/vault-inventory.mjs": {
       "layer": "engine",
@@ -675,12 +728,12 @@
     "examples/operator-ink/build-wallet.mjs": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "80325027526693e9263c655f85c3ae0de8b7ca442b7d178a4bee30694cf1824e"
+      "sha256": "4b1cd6db76773fad636f56d5334292499680a02f7e040958b7f64168b98c4c7e"
     },
     "examples/operator-ink/config.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "abf2b4cd6bd5bc04d8b9e8a14a085c342594817ef6b9724fe75f992cc26a1c54"
+      "sha256": "b6e53b92b696655670b14c79824a0909fda0ee69a1383f9ef261006dfa0e0a95"
     },
     "examples/operator-ink/inventory-browser.ts": {
       "layer": "engine",
@@ -690,17 +743,17 @@
     "examples/operator-ink/market.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "9e650e7fed0d484a0550e2598409662fca80a6982e5f911df74cce630af9ec5b"
+      "sha256": "daf561a844776bcc0b28284cd748e19fc34a4b74c53da9df750031223e217dc0"
     },
     "examples/operator-ink/native-chain.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "b20e33a5d1b7fceefd3b7cb26ae951077871f2c4a6a2e90597587a338f0808e2"
+      "sha256": "9b5b1f5f7404794579db4f893276d762bc63e4fff9bda0217cc676de6c767d9b"
     },
     "examples/operator-ink/native-orders.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "b9888550099b052d25bfdc967f31bdcbc4383ede2ef4e2ea9fa70ba0921154c2"
+      "sha256": "2be32cbfdd7d6243f11b0c3d8c76dc129e08e17aa6bc06c1d831b427c7558ae6"
     },
     "examples/operator-ink/native-recovery.ts": {
       "layer": "engine",
@@ -715,17 +768,17 @@
     "examples/operator-ink/native-view.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "5c6eb1f1d50b85351e56db0567ed9a4993bf743a7ce547ebed31629526ecb32f"
+      "sha256": "43e2bfa2e6be014fd2ecaf59328494cf436503fbbda9e95f5bf164bf2c427a90"
     },
     "examples/operator-ink/native.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "855ee28b6fa5792bf1b07fcd70deb78191caa5535949d7ff605ea074fcf8be23"
+      "sha256": "d8dae5689edda0c9fb840a748f99b76763d2cd673839fbda8afbb8384148a156"
     },
     "examples/operator-ink/purchase-browser.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "8ffad86fc30b35d5b9c061a51d0ecae9b07d18bf2ced553efbdcfebe6ee13a67"
+      "sha256": "fe7be97c5b4e73d816464260e2a825b913b8b964b696d81542ac3864bbbb2b99"
     },
     "examples/operator-ink/purchase-route.ts": {
       "layer": "engine",
@@ -735,7 +788,7 @@
     "examples/operator-ink/purchase.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "fdcba48145b607b1246456cf7ca85ed030d741d844a60fdf2ed333517445051a"
+      "sha256": "e06d983e1ab90a901c3276e67072b24ee680fe35cfad91e49a116306737f29b3"
     },
     "examples/operator-ink/sources.ts": {
       "layer": "engine",
@@ -747,10 +800,15 @@
       "mode": "100644",
       "sha256": "891d35a6949c16432dec572e71125adf403baea7f4476b8049d5bf3deffeb939"
     },
+    "examples/operator-ink/thinkers.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "0696b2a497ee562c6db6b70518b60e2a20ba9755e884d6d537f0703e74532fb5"
+    },
     "examples/operator-ink/wallet.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "113297235b90b81e3e327d404200a72c02187f7c44ab2e7ea3799c1a99ebb4d0"
+      "sha256": "b5016e3f27ac8811818b9ef5071297a8a885ad7d699915f33b2c5c76a109d40c"
     },
     "examples/operator-settings/settings.ts": {
       "layer": "engine",
@@ -760,12 +818,12 @@
     "examples/operator-setup/admin-token.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "bf40d7f5bbc83f993887950adbcffd0ffd32cb2d10d05c592891b596b7ddb2d2"
+      "sha256": "0d1a97274f8eba417b16692bb816a24a1255288e1a35eecad7e2cfa806a2a78b"
     },
     "examples/operator-setup/browser.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "f53d5001b633db66bbc26581a1f3d3c03148061dc6ac13f2e9e2c6e8fe8a4a63"
+      "sha256": "dbad964165fbb12510d5c43964b1e903a61c79f8a8ba2610fbddf111012fb130"
     },
     "examples/operator-setup/claim.ts": {
       "layer": "engine",
@@ -775,7 +833,7 @@
     "examples/operator-setup/configuration.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "31bbbc233014f11e6189feadf88902902fc211135a06b5c9cdf57f23e1559128"
+      "sha256": "ed4c5a7e6909e51c8b6d2f24fc8624446d87c08312b9c2ea37610447f2df511c"
     },
     "examples/operator-setup/order-revision.ts": {
       "layer": "engine",
@@ -785,12 +843,12 @@
     "examples/operator-setup/page.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "439dd3f917ce4486125565921051c64828b2070420e330c506be0182e5ef2bdc"
+      "sha256": "3debeb1ef1d45b01415ef1a529c22981e1b7d656c0040ffcdf6b1d204b37a34a"
     },
     "examples/operator-setup/probes.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "a2d0792114d6dd6d6157e7280b1f635216a7c7b5d0c9cc1f3383cce36ffce2c6"
+      "sha256": "20c124ddf7de3056a8d63208193787a1ec3008e158e147ad63d799cc88c4a282"
     },
     "examples/operator-setup/status-cache.ts": {
       "layer": "engine",
@@ -815,7 +873,7 @@
     "examples/operator-setup/version.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "3d7156eaaed590d9dc9369ddae0d0e0d53e5b35cf5c355a76a2f0b5234271c0f"
+      "sha256": "987454229d65c88e93397f65e78156add94113792e160f75f9309f605e6cff49"
     },
     "operator-settings.example": {
       "layer": "engine",
@@ -830,7 +888,7 @@
     "package.json": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "1a9b717b6981c97289320dcc077f91128ffb537cc2c904ccb9fe1665c34634b1"
+      "sha256": "472a4d10157b29c12dc74e6023a0c7969dec0df9e9ac0a9622acfaf20de528e5"
     },
     "packages/shared/package.json": {
       "layer": "engine",
@@ -882,6 +940,11 @@
       "mode": "100644",
       "sha256": "9d199caf94eb3a84d0f754914351d7e56df55857781431b02d4bd06c63c8deef"
     },
+    "packages/shared/src/seaport-sale.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "5ebe6f3d6d3c230c0a990bbbb20f4eb7739e110fc8ac33a8b5b4dc17f1376469"
+    },
     "packages/shared/src/seaport.ts": {
       "layer": "engine",
       "mode": "100644",
@@ -925,7 +988,7 @@
     "themes/gallery/site.css": {
       "layer": "design",
       "mode": "100644",
-      "sha256": "0d017bdd15f6fe49c4430acc35480736582b3e6374985195d227f1c1366a4be3"
+      "sha256": "cd8ed814f81fa87f36492f7d6573f1a9185ba445e528ccb8e4538ba4858b78b2"
     },
     "themes/gallery/theme.json": {
       "layer": "design",
@@ -960,7 +1023,7 @@
     "themes/trader/site.css": {
       "layer": "design",
       "mode": "100644",
-      "sha256": "0d017bdd15f6fe49c4430acc35480736582b3e6374985195d227f1c1366a4be3"
+      "sha256": "cd8ed814f81fa87f36492f7d6573f1a9185ba445e528ccb8e4538ba4858b78b2"
     },
     "themes/trader/theme.json": {
       "layer": "design",
@@ -975,13 +1038,13 @@
     "update.mjs": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "39890a8662903a5071080b3c89652c0bdba90c7edbc0dc77678e1742c7f4a412"
+      "sha256": "99c2eb84107e1b4921ab662c907f382dde11ec39d35f05fa96bd6f1de9b6663e"
     },
     "wrangler.jsonc": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "ec528c77b8113dff0542c8b7b8164147751e209d9ca6de243bb76af874a4c9ee",
-      "defaults": "{\n  \"$schema\": \"./node_modules/wrangler/config-schema.json\",\n  \"name\": \"operator-nft-marketplace\",\n  \"main\": \"./examples/cloudflare-marketplace/worker.ts\",\n  \"compatibility_date\": \"2026-11-01\",\n  \"compatibility_flags\": [\"nodejs_compat\"],\n  // Stages the static assets and builds the design under themes/ into the bundle.\n  \"build\": { \"command\": \"node examples/operator-ink/build-wallet.mjs\", \"watch_dir\": \"themes\" },\n  \"workers_dev\": true,\n  \"preview_urls\": false,\n  \"keep_vars\": true,\n  // MARKET_SETUP_UNLOCK is normally unset. Set it in the dashboard only to replace stored settings.\n  \"durable_objects\": {\n    \"bindings\": [\n      { \"name\": \"BOOK\", \"class_name\": \"OperatorBook\" },\n      { \"name\": \"REGISTRY\", \"class_name\": \"OperatorRegistry\" },\n      { \"name\": \"SETTINGS\", \"class_name\": \"OperatorSettingsStorage\" }\n    ]\n  },\n  \"migrations\": [\n    { \"tag\": \"v1\", \"new_sqlite_classes\": [\"OperatorBook\", \"OperatorRegistry\"] },\n    { \"tag\": \"v2\", \"new_sqlite_classes\": [\"OperatorSettingsStorage\"] }\n  ],\n  // With no bucket_name Wrangler provisions a bucket for this Worker and binding.\n  \"r2_buckets\": [{ \"binding\": \"MEDIA\" }],\n  \"images\": { \"binding\": \"IMAGES\" },\n  \"ratelimits\": [\n    { \"name\": \"CHAIN_READS\", \"namespace_id\": \"8101\", \"simple\": { \"limit\": 60, \"period\": 60 } },\n    { \"name\": \"WALLET_READS\", \"namespace_id\": \"8102\", \"simple\": { \"limit\": 30, \"period\": 60 } }\n  ],\n  \"assets\": { \"binding\": \"ASSETS\", \"directory\": \"./examples/cloudflare-marketplace/.wrangler/operator-assets-current\", \"run_worker_first\": true },\n  // No Cron Trigger, on purpose. Once a scheduled run has executed on a new deployment, the first\n  // Durable Object a visitor creates lands far from that visitor and stays there (placement.ts has\n  // the measurements). Each book keeps its own alarm, and a page view starts or restarts it.\n  \"version_metadata\": { \"binding\": \"CF_VERSION\" }\n}\n"
+      "sha256": "f2575c89b664a132514d730faf79b6dd6cf57e5095e9f2712c49c85a119387d7",
+      "defaults": "{\n  \"$schema\": \"./node_modules/wrangler/config-schema.json\",\n  \"name\": \"operator-nft-marketplace\",\n  \"main\": \"./examples/cloudflare-marketplace/worker.ts\",\n  \"compatibility_date\": \"2026-11-01\",\n  \"compatibility_flags\": [\"nodejs_compat\"],\n  // Stages the static assets and builds the design under themes/ into the bundle.\n  \"build\": { \"command\": \"node examples/operator-ink/build-wallet.mjs\", \"watch_dir\": \"themes\" },\n  \"workers_dev\": true,\n  \"preview_urls\": false,\n  \"keep_vars\": true,\n  // MARKET_SETUP_UNLOCK is normally unset. Set it in the dashboard only to replace stored settings.\n  \"durable_objects\": {\n    \"bindings\": [\n      { \"name\": \"BOOK\", \"class_name\": \"OperatorBook\" },\n      { \"name\": \"REGISTRY\", \"class_name\": \"OperatorRegistry\" },\n      { \"name\": \"SETTINGS\", \"class_name\": \"OperatorSettingsStorage\" }\n    ]\n  },\n  \"migrations\": [\n    { \"tag\": \"v1\", \"new_sqlite_classes\": [\"OperatorBook\", \"OperatorRegistry\"] },\n    { \"tag\": \"v2\", \"new_sqlite_classes\": [\"OperatorSettingsStorage\"] }\n  ],\n  // With no bucket_name Wrangler provisions a bucket for this Worker and binding.\n  \"r2_buckets\": [{ \"binding\": \"MEDIA\" }],\n  \"images\": { \"binding\": \"IMAGES\" },\n  \"ratelimits\": [\n    { \"name\": \"CHAIN_READS\", \"namespace_id\": \"8101\", \"simple\": { \"limit\": 60, \"period\": 60 } },\n    { \"name\": \"WALLET_READS\", \"namespace_id\": \"8102\", \"simple\": { \"limit\": 30, \"period\": 60 } },\n    { \"name\": \"MEDIA_READS\", \"namespace_id\": \"8103\", \"simple\": { \"limit\": 300, \"period\": 60 } }\n  ],\n  \"assets\": { \"binding\": \"ASSETS\", \"directory\": \"./examples/cloudflare-marketplace/.wrangler/operator-assets-current\", \"run_worker_first\": true },\n  // No Cron Trigger, on purpose. Once a scheduled run has executed on a new deployment, the first\n  // Durable Object a visitor creates lands far from that visitor and stays there (placement.ts has\n  // the measurements). Each book keeps its own alarm, and a page view starts or restarts it.\n  \"version_metadata\": { \"binding\": \"CF_VERSION\" }\n}\n"
     }
   }
 }

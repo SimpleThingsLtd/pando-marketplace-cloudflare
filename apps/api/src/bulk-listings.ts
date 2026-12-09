@@ -32,6 +32,8 @@ function reason(error: unknown) {
 
 export async function buildBulkListings(env: Env, lookup: Lookup, body: z.infer<typeof BulkListingBuild>) {
   const seen = new Set<string>();
+  const selected = new Map<string, number>();
+  for (const { collection } of body.listings) selected.set(collection, (selected.get(collection) ?? 0) + 1);
   const approvals = new Map<string, NonNullable<Awaited<ReturnType<typeof prepareListingOrder>>["approval"]>>();
   const listings = [];
   const orders = [];
@@ -41,7 +43,7 @@ export async function buildBulkListings(env: Env, lookup: Lookup, body: z.infer<
     seen.add(id);
     try {
       const record = await reviewed(lookup, input.collection);
-      const prepared = await prepareListingOrder(env, record, { ...input, seller: body.seller });
+      const prepared = await prepareListingOrder(env, record, { ...input, seller: body.seller }, selected.get(input.collection)!);
       if (prepared.approval) approvals.set(input.collection, prepared.approval);
       orders.push(prepared.typedData.message);
       listings.push({ collection: input.collection, tokenId: input.tokenId, ...prepared.amounts });

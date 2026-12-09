@@ -1,3 +1,4 @@
+import { attemptKey } from "./attempt-key.ts";
 import { usesOrderBooks } from "../public/chains.js";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
@@ -298,13 +299,13 @@ export async function readWallet(env: Env, address: string, query: WalletQuery, 
 async function overWalletLimit(c: Context<AppEnv>): Promise<Response | null> {
   const limiter = c.env.WALLET_READS;
   if (!limiter) return null;
-  const { success } = await limiter.limit({ key: c.req.header("cf-connecting-ip") ?? "unknown" });
+  const { success } = await limiter.limit({ key: attemptKey(c.req.header("cf-connecting-ip")) });
   if (success) return null;
   c.header("Retry-After", "60");
   return fail(c, 429, "rate_limited", "Too many wallet reads from this address this minute. Each one reads every collection's book. Try again in a minute.");
 }
 
-type Html = (c: Context<AppEnv>, title: string, description: string, body: string, status?: 200 | 404) => Response;
+type Html = (c: Context<AppEnv>, title: string, description: string, body: string, status?: 200 | 404, walletCollections?: string[]) => Response;
 
 /**
  * Registers the wallet routes. `limited` answers the 429 when this visitor is
@@ -349,6 +350,6 @@ export function mountWalletRoutes(app: Hono<AppEnv>, deps: { html: Html; notFoun
     if (query.success && query.data.collection && wallet.collections.length === 0)
       return deps.html(c, "Not found", "No such collection.", deps.notFound(c.env.operatorMarket ? "That contract is not a collection on this marketplace." : "That contract is not a catalogued collection on Pando Exchange."), 404);
     cache(c, wallet);
-    return deps.html(c, `Wallet ${parsed.data.address.slice(0, 6)}…${parsed.data.address.slice(-4)} · Pando Exchange`, "The NFTs this address holds in collections on Pando Exchange, with their listings, floor, best offer and last sale.", renderWallet(wallet, c.env.mirrorPrefill === true, c.env.LISTING_WALLET_ENABLED === "true" && venueEnabled(c.env, "native"), c.env.operatorMarket));
+    return deps.html(c, `Wallet ${parsed.data.address.slice(0, 6)}…${parsed.data.address.slice(-4)} · Pando Exchange`, "The NFTs this address holds in collections on Pando Exchange, with their listings, floor, best offer and last sale.", renderWallet(wallet, c.env.mirrorPrefill === true, c.env.LISTING_WALLET_ENABLED === "true" && venueEnabled(c.env, "native"), c.env.operatorMarket), 200, wallet.collections.map(collection => collection.address));
   });
 }

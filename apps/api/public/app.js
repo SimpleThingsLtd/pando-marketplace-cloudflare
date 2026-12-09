@@ -1,3 +1,4 @@
+import { pageBoot } from "./page-context.js";
 // Adds live updates, filters, timings and the listing sheet to the
 // server-rendered page.
 import { usesOrderBooks } from "./chains.js";
@@ -7,7 +8,7 @@ import { chosenProvider } from "./wallet-provider.js";
 // The templates are shared with the Worker. They are loaded with the same
 // version tag this script was, so a deploy can never pair an old copy of one
 // with a new copy of the other.
-const { catalogueTile, collectionPaths, shownCurrency, allocateSellOptions, sellCapacity, sellQuoteFor, unavailableCheckout, collectionSellOptions, sellerAsk, sellerActions, sellerTile, sellerControls, sellBasket, pandoCopy, homePrices, activeFilters, checkoutActions, checkoutDetails, depthRows, openseaOffersMarkup, esc, exactEth, fmtAmount, fmtCount, fmtEth, gridEntries, listingSplitMarkup, liveDepth, livePoint, depthNextExpiry, offerFor, openSeaUrl, poolName, poolPrice, poolPriced, poolSweepable, poolToken, renderEntries, selectItem, selectionKey, selectionSummary, sellSourceNote, similarList, SOURCE_NAMES, sourceKey, specificNextWei, collectionStats, canSweepPool, pricedSweepListing, poolRandomCurve, sweepTileUnit, sweepPoolInputs, poolPriceReading, poolPriceUnread, traitReadProgress, traitPanel, venueChips } = await import(
+const { catalogueTile, collectionPaths, shownCurrency, allocateSellOptions, unspentSellOption, sellCapacity, sellQuoteFor, unavailableCheckout, collectionSellOptions, sellerAsk, sellerActions, sellerTile, sellerControls, sellBasket, pandoCopy, homePrices, activeFilters, checkoutActions, checkoutDetails, depthRows, openseaOffersMarkup, esc, exactEth, fmtAmount, fmtCount, fmtEth, gridEntries, listingSplitMarkup, liveDepth, livePoint, depthNextExpiry, offerFor, openSeaUrl, poolName, poolPrice, poolPriced, poolSweepable, poolToken, renderEntries, selectItem, selectionKey, selectionSummary, sellSourceNote, similarList, SOURCE_NAMES, sourceKey, specificNextWei, collectionStats, canSweepPool, pricedSweepListing, poolRandomCurve, sweepTileUnit, sweepPoolInputs, poolPriceReading, poolPriceUnread, traitReadProgress, traitPanel, venueChips } = await import(
   `./render.js${new URL(import.meta.url).search}`
 );
 // Fills a [data-opensea-offers] box with that NFT's OpenSea offers, after the page or sheet shows.
@@ -30,18 +31,9 @@ async function loadOpenseaOffers(host) {
 }
 const $ = (id) => document.getElementById(id);
 const page = document.body.dataset.page;
-// Only the deployment's page renderer can supply this optional module.
-const extensionPath = document.querySelector('meta[name="marketplace-extension"]')?.content;
+const boot = pageBoot(document);
 const moduleVersion = new URL(import.meta.url).search;
-const extension = extensionPath ? import(extensionPath + moduleVersion).catch(() => null) : null;
-const boot = (() => {
-  const el = $("boot");
-  try {
-    return el ? JSON.parse(el.textContent) : null;
-  } catch {
-    return null;
-  }
-})();
+const extension = boot?.legacyExtension === true ? import(`./legacy-app.js${moduleVersion}`).catch(() => null) : null;
 
 const alertsHost = document.querySelector("[data-order-alerts]");
 const alertsBase = boot && `/v1/collections/${boot.chainId}/${boot.address}`;
@@ -438,7 +430,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
   const { SellerQuoteReads } = await import(`./sell.js${new URL(import.meta.url).search}`);
   const { parseEth, formatEth } = await import(`./listing.js${new URL(import.meta.url).search}`);
   const { PurchaseQueue } = await import(`./checkout.js${new URL(import.meta.url).search}`);
-  const { SWEEP_MAX, PARTIAL_OWNERSHIP_NOTE, UNINDEXED_OWNERSHIP_NOTE, createHoldingsReader, curveCost, excludesBuyer, marketListingsChanged, planSweep, randomCard, randomCurve, sweepBreakdown, unitCost, vaultBundles } = await import(`./sweep.js${new URL(import.meta.url).search}`);
+  const { SWEEP_MAX, PARTIAL_OWNERSHIP_NOTE, UNINDEXED_OWNERSHIP_NOTE, createHoldingsReader, curveCost, excludesBuyer, marketListingsChanged, planSweep, randomCard, randomCurve, sweepBreakdown, sweepLimit, unitCost, vaultBundles } = await import(`./sweep.js${new URL(import.meta.url).search}`);
   const { PoolImpactLoader } = await import(`./impact.js${new URL(import.meta.url).search}`);
   const { depthSeries, depthView } = await import(`./depth.js${new URL(import.meta.url).search}`);
   const where = { chainId: boot.chainId, address: boot.address, media: boot.media };
@@ -804,7 +796,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       : venueTools && (venueNote || openSeaPages.cursor || vaultPages.cursor) ? '<p class="empty">No matching listings in the loaded inventory.</p>'
       : isFiltered(filter) ? '<p class="empty">Nothing on offer matches these filters. <button class="filter-clear" type="button" data-clear-filters>Clear filters</button></p>'
         : '<p class="empty">No listings or pool inventory are available right now.</p>';
-    const estimate = !boot.catalogue && walletAccount && selling ? collectionSellOptions(lastDepth, walletAccount, Date.now(), boot.operatorFee ? boot : null).find(unspentSellOption) : null;
+    const estimate = !boot.catalogue && walletAccount && selling ? collectionSellOptions(lastDepth, walletAccount, Date.now(), boot.operatorFee ? boot : null).find(availableSellOption) : null;
     updateMarkup(grid, `${empty}${renderEntries(shown, where, selected, {
       locked: cartLocked(),
       selectableOf: level => !blocksPurchase(level),
@@ -825,6 +817,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       if (control && control !== document.activeElement) control.focus({ preventScroll: true });
     }
     drawDepth();
+    drawSweep();
     const loadMore = $("load-more");
     if (loadMore !== watchedMore) {
       if (watchedMore) moreWatch?.unobserve(watchedMore);
@@ -1329,6 +1322,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       curvesLoaded = true;
       updateImpacts(true);
       drawSelection();
+      if (sweepCount && !cartLocked() && sweepCount > sweepMax()) void applySweep();
       // A live read, before the book has a snapshot, carries no token IDs.
       if (!body.tokens) await Promise.allSettled(pools.map((pool) => loadPool(pool.id, true)));
     } catch {
@@ -1341,6 +1335,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       drawDeskStats(liveDepth(lastDepth));
       curvesLoaded = true;
       drawSelection();
+      if (sweepCount && !cartLocked() && sweepCount > sweepMax()) void applySweep();
     } finally {
       summaryLoading = false;
       if (refreshPublishedPools) {
@@ -1376,6 +1371,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
     invalidateCartReview();
     updateImpacts();
     drawSelection();
+    if (sweepCount && !cartLocked() && (level.poolId || sweepCount > sweepMax())) void applySweep();
   };
   const toggleSelection = (id) => toggleLevel(findLevel(id));
 
@@ -1418,7 +1414,6 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
     storage,
     storageKey: `nft-hub:purchases:${boot.chainId}:${boot.address.toLowerCase()}`,
     collection: boot.address,
-    operatorMarket: document.body.dataset.operatorMarket !== undefined,
     quote: async (body) => {
       const response = await fetch(`${base}/purchases/quote`, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
@@ -1452,6 +1447,9 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       updateImpacts(true);
       void refreshPools();
     },
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && (purchaseQueue.review || purchaseQueue.reviewing)) purchaseQueue.pauseSequence();
   });
   if (purchaseQueue.restored) {
     if (boot.operatorFee) {
@@ -1579,6 +1577,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       } else if (action === "quote") await purchaseQueue.prepareSequence();
       else if (action === "confirm") await (purchaseQueue.review ? purchaseQueue.confirmSequence() : purchaseQueue.confirm());
       else if (action === "receipt") await purchaseQueue.checkReceipt();
+      else if (action === "discard-unsent") await purchaseQueue.discardUnsent($("purchase-checked-wallet")?.checked === true);
       else if (action === "track") await purchaseQueue.trackHash(String($("purchase-hash")?.value ?? "").trim());
       else if (action === "recover") $("purchase-hash")?.focus();
       else if (action === "pause-auto") purchaseQueue.pauseSequence();
@@ -1743,7 +1742,6 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
     for (const [venue, spentAt] of unknownPoolSpendAt) {
       if (depth.seq <= spentAt) continue;
       unknownPoolSpendAt.delete(venue);
-      spentPools.delete(venue);
       releasedPool = true;
     }
     lastDepth = depth;
@@ -1852,6 +1850,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       if (pages !== pricePages) return;
       depthAsks = asks;
       drawDepth();
+      drawSweep();
       scheduleQuoteExpiry();
     } catch {
       if (!depthAsks && pages === pricePages) depthChart.showStatus("Listings could not be read.");
@@ -1883,12 +1882,66 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
     sweepReady = true;
     return false;
   };
+  const manualPoolQuantity = (poolId) => [...selected.entries()].filter(([key, item]) => item.poolId === poolId && !sweepTokenIds.has(key)).length;
+  const sweepTileUnitFor = (pool) => tileUnit(pool, manualPoolQuantity(pool.id));
+  const sweepCapKey = () => JSON.stringify([
+    listingSeq, current.asks.length, asksExhausted, openSeaPages?.rows.length ?? 0, openSeaPages?.retained ?? false,
+    liquidity?.asOf ?? 0, curves.map((curve) => `${curve.poolId}:${curve.kind}:${curve.totalsWei?.length ?? 0}:${curve.asOf ?? 0}`),
+    filter, walletAccount, heldIds.size,
+    [...selected.entries()].filter(([key]) => !sweepTokenIds.has(key)).map(([, item]) => item.id).sort(),
+    [...randomPicks].map(([id, pick]) => [id, pick.manual]),
+    [...sweepSkip.tokens].sort(), [...sweepSkip.pools].sort(),
+  ]);
+  let sweepShortCap = null;
+  const sweepMax = () => {
+    const traitBound = needsTraits(filter);
+    const venueShown = (venue) => filter.venues.length === 0 || filter.venues.includes(venue);
+    const inputs = sweepPoolInputs(pools, curves, liquidity, { operator: Boolean(venueTools), tileUnit: sweepTileUnitFor, venueShown, traitBound });
+    const venues = filter.venues.filter((venue) => marketVenues.includes(venue));
+    const marketIncluded = venues.length > 0 || filter.venues.length === 0;
+    const manual = new Set([...selected.keys()].filter((key) => !sweepTokenIds.has(key)));
+    const skipTokens = new Set([...manual, ...sweepSkip.tokens]);
+    let knownAsks = null;
+    if (!marketIncluded) {
+      knownAsks = [];
+    } else if (asksExhausted || (!isFiltered(filter) && depthAsks !== null && depthAsks.length < SWEEP_MAX)) {
+      const sourceAsks = asksExhausted ? marketAsks() : depthAsks;
+      const near = filter.like ? likenessTo(filter.like) : null;
+      const matchesQuery = filter.q.trim() ? itemQueryMatcher(filter.q, (id) => sourceAsks.some((row) => row.tokenId === id)) : undefined;
+      knownAsks = sourceAsks.filter((level) => {
+        if (!pricedListing(level) || excludesBuyer(level, walletAccount, heldIds) || isMine(level.tokenId)) return false;
+        const key = selectionKey(level.tokenId);
+        if (skipTokens.has(key)) return false;
+        if (!itemMatches(level, traitsOf(key), filter, "", null, matchesQuery)) return false;
+        return !near || (key !== filter.like && (near(key)?.score ?? 0) > 0);
+      });
+    }
+    const max = sweepLimit({
+      asks: knownAsks,
+      ...inputs,
+      randomStart: new Map([...randomPicks].map(([poolId, pick]) => [poolId, pick.manual])),
+      skipTokens,
+      skipPools: sweepSkip.pools,
+    });
+    if (sweepShortCap && sweepShortCap.key === sweepCapKey()) return Math.min(max, sweepShortCap.max);
+    return max;
+  };
   const drawSweep = () => {
     let total = 0n;
     let complete = true;
+    const listingCounts = new Map();
+    const claimedUnits = new Map();
     for (const key of sweepTokenIds) {
       const level = selected.get(key);
       if (level?.takerWei) total += BigInt(level.takerWei);
+      if (!level) continue;
+      if (level.source === "nftx") {
+        const version = level.version ?? "v4";
+        claimedUnits.set(version, (claimedUnits.get(version) ?? 0) + 1);
+      } else {
+        const source = level.source || "native";
+        listingCounts.set(source, (listingCounts.get(source) ?? 0) + 1);
+      }
     }
     const random = [];
     for (const [poolId, pick] of randomPicks) {
@@ -1906,14 +1959,26 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       else total += cost;
       units.push({ version: pick.version, quantity: pick.sweep, estimated: pick.estimated, curve: Array.isArray(pick.totalsWei) });
     }
-    const added = sweepTokenIds.size + random.reduce((sum, item) => sum + item.quantity, 0) + units.reduce((sum, item) => sum + item.quantity, 0);
+    for (const [version, quantity] of claimedUnits) {
+      units.push({ version, quantity, curve: true });
+    }
+    const sourceOrder = ["native", "opensea", "punks"];
+    const listings = [
+      ...sourceOrder.filter((source) => listingCounts.has(source)),
+      ...[...listingCounts.keys()].filter((source) => !sourceOrder.includes(source)),
+    ].map((source) => ({ source, quantity: listingCounts.get(source) }));
+    const listingTotal = listings.reduce((sum, item) => sum + item.quantity, 0);
+    const added = listingTotal + random.reduce((sum, item) => sum + item.quantity, 0) + units.reduce((sum, item) => sum + item.quantity, 0);
+    const max = sweepMax();
+    const sliderMax = cartLocked() || sweepPending ? Math.max(max, sweepCount) : max;
+    if (sweepRange.max !== String(sliderMax)) sweepRange.max = String(sliderMax);
     $("sweep-count").textContent = String(sweepCount);
     $("sweep-summary").textContent = `${fmtEth(total)} ${shownCurrency("ETH")}${complete ? "" : " known"}`;
     if (document.activeElement !== sweepRange || Number(sweepRange.value) !== sweepCount) sweepRange.value = String(sweepCount);
     const waiting = sweepIsWaiting();
-    sweepRange.disabled = waiting || cartLocked();
-    for (const button of sweepSteps) button.disabled = sweepRange.disabled
-      || (button.dataset.sweepStep === "-1" ? sweepCount === 0 : sweepCount === SWEEP_MAX);
+    sweepRange.disabled = waiting || cartLocked() || (sliderMax === 0 && sweepCount === 0);
+    for (const button of sweepSteps) button.disabled = waiting || cartLocked()
+      || (button.dataset.sweepStep === "-1" ? sweepCount === 0 : sweepCount >= sliderMax);
     const detail = $("sweep-detail-text");
     $("sweep-ownership").hidden = !sweepCount || !sweepOwnershipPartial;
     let text;
@@ -1921,10 +1986,11 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
     else if (sweepError) text = sweepError;
     else if (waiting) text = "Reading vault prices… The sweep starts once the V2 curve and V4 estimate have loaded.";
     else if (cartLocked()) text = "The cart is locked while a purchase review is open.";
+    else if (sweepCount === 0 && max === 0) text = isFiltered(filter) ? "No matching items are available to sweep." : "No items are available to sweep right now.";
     else if (sweepCount === 0 && isFiltered(filter)) text = `Adds the cheapest next item that matches your filters${needsTraits(filter) ? ": marketplace listings only, since pool NFTs are priced one at a time" : ""}. Fills the cart; nothing is bought.`;
     else if (sweepCount === 0) text = "Adds the cheapest next item across listings and pools with usable quotes. Fills the cart; nothing is bought.";
     else {
-      text = sweepBreakdown({ random, units, listings: sweepTokenIds.size });
+      text = sweepBreakdown({ random, units, listings });
       const flat = units.filter((unit) => !unit.curve);
       if (flat.length) text += `. V4 adds one NFT at the tile's ${flat.every((unit) => unit.estimated) ? "unit estimate" : "spot price"} until its curve has loaded`;
       if (added < sweepCount) text += `. Only ${fmtCount(added)} available`;
@@ -2017,6 +2083,12 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
     for (const [poolId, quantity] of plan.units) {
       const unit = inputs.units.get(poolId);
       unitPicks.set(poolId, { sweep: quantity, priceWei: unit.priceWei, version: unit.version, estimated: unit.estimated, totalsWei: unit.totalsWei, start: unit.start });
+    }
+    if (plan.short) {
+      sweepCount = plan.steps.length;
+      sweepShortCap = { key: sweepCapKey(), max: plan.steps.length };
+    } else if (sweepShortCap && (sweepShortCap.key !== sweepCapKey() || plan.steps.length > sweepShortCap.max)) {
+      sweepShortCap = null;
     }
     drawSelection();
   };
@@ -2123,8 +2195,8 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       quote, sold: soldIds.has(id) };
   }
   const selectableIds = () => [...catalogueTiles.keys()].filter(id => isMine(id) && !soldIds.has(id));
-  function unspentSellOption(option) {
-    return !spentPools.has(option.venue) || option.expiresAt > spentPools.get(option.venue);
+  function availableSellOption(option) {
+    return unspentSellOption(option, spentPools, unknownPoolSpendAt);
   }
   function drawSeller(tiles = catalogueTiles) {
     const own = ownedView();
@@ -2136,9 +2208,9 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
     const tracking = cartLocked() || showPurchaseResult;
     const collection = { options: boot.catalogue && walletAccount && selling ? collectionSellOptions(lastDepth, walletAccount, Date.now(), boot.operatorFee ? boot : null) : [], collectionEstimate: true };
     const quoteFor = id => sellQuoteFor(collection, sellQuotes.get(id));
-    const estimate = collection.options.find(unspentSellOption);
+    const estimate = collection.options.find(availableSellOption);
     const items = [...sellPicks].map(tokenId => ({ tokenId, price: listPrices.get(tokenId), priceWei: parseEth(listPrices.get(tokenId)), quote: quoteFor(tokenId) }));
-    const plan = pricing ? new Map() : allocateSellOptions(items, remainingAfterSale, spentPools);
+    const plan = pricing ? new Map() : allocateSellOptions(items, remainingAfterSale, spentPools, unknownPoolSpendAt);
     for (const [id, entry] of tiles) {
       if (!isMine(id)) {
         if (entry.host) { entry.host.replaceWith(entry.tile); entry.host = null; }
@@ -2325,10 +2397,12 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       // has already used the pre-sale snapshot, even if the book still has it.
       const previous = collectionSellOptions(lastDepth, walletAccount, Date.now(), boot.operatorFee ? boot : null).find(o => o.venue === sale.venue);
       const expiry = sale.quoteExpiresAt > 0 ? sale.quoteExpiresAt : previous?.expiresAt;
-      // Without an expiry, wait for the book to advance before using this pool again.
-      if (!(expiry > 0)) unknownPoolSpendAt.set(sale.venue, lastDepth.seq);
-      const spentThrough = expiry > 0 ? expiry : Infinity;
-      spentPools.set(sale.venue, Math.max(spentThrough, spentPools.get(sale.venue) ?? 0));
+      if (expiry > 0) {
+        spentPools.set(sale.venue, Math.max(expiry, spentPools.get(sale.venue) ?? 0));
+      } else {
+        // A new book releases this hold. Earlier sales still rule out their quotes.
+        unknownPoolSpendAt.set(sale.venue, lastDepth.seq);
+      }
     } else if (sale?.id && ["hub", "opensea"].includes(sale.venue)) {
       const key = sale.venue + ":" + sale.id;
       const capacity = sellCapacity([{ options: collectionSellOptions(lastDepth, walletAccount, Date.now(), boot.operatorFee ? boot : null) }, sellQuotes.get(sellPicks.values().next().value)], remainingAfterSale);
@@ -2375,6 +2449,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
     removeOwnPicks();
     drawSeller();
     drawCataloguePicks();
+    drawSweep();
     if ($("sheet").open && sheetLevel && isMine(sheetLevel.tokenId) && $("sheet").querySelector("[data-sheet-select]:not([hidden])"))
       openSheet(sheetLevel.id, { tokenId: sheetLevel.tokenId, level: sheetLevel, owner: walletAccount });
   }
@@ -2559,7 +2634,10 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
   else if (!asksExhausted && (!firstListings || firstListings.length < PAGE_ROWS)) void prefetchMore();
   if (asksExhausted) pruneRestored();
   for (const button of sweepSteps) button.addEventListener("click", () => {
-    sweepRange.value = String(sweepCount + Number(button.dataset.sweepStep));
+    const max = sweepMax();
+    const next = Math.max(0, Math.min(max, sweepCount + Number(button.dataset.sweepStep)));
+    if (sweepRange.max !== String(max)) sweepRange.max = String(max);
+    sweepRange.value = String(next);
     sweepRange.dispatchEvent(new Event("input"));
   });
   sweepRange.addEventListener("input", () => {
@@ -2567,7 +2645,10 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
       sweepRange.value = String(sweepCount);
       return;
     }
-    sweepCount = Math.max(0, Math.min(SWEEP_MAX, Math.trunc(Number(sweepRange.value)) || 0));
+    const max = sweepMax();
+    if (sweepRange.max !== String(max)) sweepRange.max = String(max);
+    sweepCount = Math.max(0, Math.min(max, Math.trunc(Number(sweepRange.value)) || 0));
+    if (Number(sweepRange.value) !== sweepCount) sweepRange.value = String(sweepCount);
     $("sweep-count").textContent = String(sweepCount);
     applySweep();
   });
@@ -2597,6 +2678,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
     randomPicks.set(poolId, pick);
     randomQty.set(poolId, 1);
     drawSelection();
+    if (sweepCount && !cartLocked() && sweepCount > sweepMax()) void applySweep();
   });
   setInterval(() => {
     if (document.hidden) return;

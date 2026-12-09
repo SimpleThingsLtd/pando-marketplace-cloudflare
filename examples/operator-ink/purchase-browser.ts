@@ -1,5 +1,6 @@
 // Served as an external module on both hosts, including standalone exports.
 export const purchaseBrowser = String.raw`
+import { checkInkWalletPurchase } from "/wallet-codec-bundle.js";
 const path = "/api/ink/purchase";
 const chain = "0xdef1";
 const address = /^0x[\da-f]{40}$/i;
@@ -39,7 +40,7 @@ async function walletState(provider, method) {
   return lower(buyer);
 }
 
-function checkQuote(quote, input) {
+async function checkQuote(provider, quote, input) {
   const tx = quote.transaction;
   if (quote.buyer !== input.buyer || quote.orderHash !== input.orderHash || quote.tokenId !== input.tokenId ||
       quote.maxValueWei !== input.maxValueWei || quote.feeWei !== "0" || !hash.test(quote.calldataHash) ||
@@ -50,6 +51,7 @@ function checkQuote(quote, input) {
       !/^0x[\da-f]+$/i.test(tx.value) || BigInt(tx.value) !== BigInt(input.maxValueWei)) {
     throw new Error("The purchase review expired or changed. Review it again.");
   }
+  await checkInkWalletPurchase((method, params) => provider.request({ method, params }), tx, input, quote.calldataHash);
 }
 
 function requireCurrentAsk(button) {
@@ -232,7 +234,7 @@ document.addEventListener("click", async event => {
       const input = { buyer, tokenId, orderHash, maxValueWei };
       requireCurrentAsk(button);
       const quote = await post(path, input);
-      checkQuote(quote, input);
+      await checkQuote(provider, quote, input);
       if (provider !== window.ethereum || await walletState(provider, "eth_accounts") !== buyer ||
           provider !== window.ethereum || providerEpoch(provider) !== epoch) {
         throw new Error("Your wallet changed. Review the purchase again.");
@@ -247,7 +249,7 @@ document.addEventListener("click", async event => {
       return;
     }
     const { provider, epoch, input, quote } = state;
-    checkQuote(quote, input);
+    await checkQuote(provider, quote, input);
     if (provider !== window.ethereum || await walletState(provider, "eth_accounts") !== input.buyer || provider !== window.ethereum ||
         providerEpoch(provider) !== epoch || Date.now() >= quote.expiresAt) {
       throw new Error("Your wallet changed or the review expired. Review the purchase again.");

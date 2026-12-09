@@ -2,8 +2,10 @@ import { chainOf } from "../public/chains.js";
 import { shownCurrency } from "../public/chains.js";
 import { readRetryFetch, wrongChainMessage } from "./chain.ts";
 import { parseJsonLossless } from "@hub/shared";
-import { createPublicClient, decodeFunctionResult, encodeFunctionData, http, keccak256, parseAbi, type Address, type Hex } from "viem";
+import { createPublicClient, decodeFunctionResult, encodeFunctionData, http, keccak256, type Address, type Hex } from "viem";
 import { z } from "zod";
+import { purchasesAbi } from "./purchase-abi.ts";
+export { purchasesAbi } from "./purchase-abi.ts";
 import { nftxRoutesFor } from "../public/nftx-routes.js";
 import { type Env, rpcFor } from "./env.ts";
 import { OnChainV4Unavailable, onChainV4Abi, quoteBuy, readPool, verifyDeployment, v4OnChain } from "./nftx-v4-onchain.ts";
@@ -36,29 +38,6 @@ const MAX_UINT256 = 2n ** 256n - 1n;
 const MAX_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 12_000;
 const QUOTE_LIFETIME_MS = 30_000;
-
-export const purchasesAbi = parseAbi([
-  "function vault(uint256) view returns (address)",
-  "function vaultFees(uint256) view returns (uint256,uint256,uint256,uint256,uint256)",
-  "function assetAddress() view returns (address)",
-  "function enableTargetRedeem() view returns (bool)",
-  "function enableRandomRedeem() view returns (bool)",
-  "function allHoldings() view returns (uint256[])",
-  "function nftxFactory() view returns (address)",
-  "function sushiRouter() view returns (address)",
-  "function WETH() view returns (address)",
-  "function getAmountsIn(uint256,address[]) view returns (uint256[])",
-  "function buyAndRedeem(uint256,uint256,uint256[],address[],address) payable",
-  "function ownerOf(uint256) view returns (address)",
-  "function paused() view returns (bool)",
-  "function collectionSunset(address) view returns (bool)",
-  "function locker() view returns (address)",
-  "function flETH() view returns (address)",
-  "function poolManager() view returns (address)",
-  "function collectionToken(address) view returns (address)",
-  "function isListing(address,uint256) view returns (bool)",
-  "function redeemFloorWithETH(address,uint256[],uint256) payable returns (uint256)",
-]);
 
 export class PurchaseInvalidRequest extends Error { override name = "PurchaseInvalidRequest"; }
 export class PurchaseUnavailable extends Error { override name = "PurchaseUnavailable"; }

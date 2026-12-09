@@ -38,13 +38,14 @@ import {
 } from "@hub/shared";
 import { type Address, type Hex, createPublicClient, encodeFunctionData, http, parseAbi, toHex, zeroAddress } from "viem";
 import { z } from "zod";
-import type { CollectionRecord } from "./collections.ts";
-import { bookFor, type Env, feeBps, feeRecipient, rpcFor } from "./env.ts";
+import { marketReferences, type CollectionRecord } from "./collections.ts";
+import { venueEnabled, bookFor, type Env, feeBps, feeRecipient, rpcFor } from "./env.ts";
 import { PurchaseInvalidRequest, PurchaseSimulationFailed, PurchaseUnavailable, seaportQuoteExpiry, simulatePurchase } from "./purchases.ts";
 import { creatorRoyalty, recheckSignedRoyalty, royaltiesEnabled, royaltyJson, signedRoyaltyOf } from "./royalties.ts";
 import { listingRoute, SEAPORT_REFUSED } from "./listing-route.ts";
 export { listingRoute, purchasable, SEAPORT_REFUSED } from "./listing-route.ts";
 import { admitListing, precheckListing, storedSubmission, afterPublish, listingPaymentProblem } from "./order-admission.ts";
+import { requireDraftRoom } from "./order-limits.ts";
 import { fateMessage, settleHubOrderById } from "./order-health.ts";
 
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -128,24 +129,25 @@ async function sellerFacts(env: Env, record: CollectionRecord, input: ListingInp
  * Step 1 of listing. Returns what the seller would receive and either the
  * approval transaction their wallet must send first or the typed data it signs.
  */
-export async function prepareListingOrder(env: Env, record: CollectionRecord, input: ListingInput) {
+export async function prepareListingOrder(env: Env, record: CollectionRecord, input: ListingInput, selectedInCollection = 1) {
   const route = listingRoute(record) ?? deny(SEAPORT_REFUSED.has(lower(record.address)) ? SEAPORT_REFUSED_REASON : "Listing is not available for this collection.");
   const bps = feeBps(env);
   const recipient = feeRecipient(env);
   if (bps > 0n && !recipient) deny("The Hub fee recipient is not configured.");
   const f = await sellerFacts(env, record, input);
   const token = record.address as Address;
+  await requireDraftRoom(env, record, input.seller, selectedInCollection, deny, { tokenId: f.approved ? input.tokenId : undefined });
   const now = Number(f.block.timestamp);
   const expiration = now + input.durationSeconds;
   const amounts = {
-    priceWei: input.priceWei, feeBps: f.feeBps, feeWei: f.feeWei.toString(), feeRecipient: f.feeWei > 0n ? recipient : null, ...royaltyJson(f.royalty),
+    ...marketReferences(record, venueEnabled(env, "opensea")), priceWei: input.priceWei, feeBps: f.feeBps, feeWei: f.feeWei.toString(), feeRecipient: f.feeWei > 0n ? recipient : null, ...royaltyJson(f.royalty),
     sellerWei: f.sellerWei.toString(), expiration,
   };
   const walletEnabled = listingWallet(env);
   // Approval goes to the exchange's transfer operator. Seaport's is OpenSea's
   // conduit, so it is already in place for anyone who has listed on OpenSea.
   const approval = f.approved ? null
-    : { to: token, data: encodeFunctionData({ abi, functionName: "setApprovalForAll", args: [OPENSEA_CONDUIT_ADDRESS, true] }), value: "0", label: "Allow Seaport (through OpenSea's conduit) to transfer this collection's NFTs when they sell" };
+    : { to: token, data: encodeFunctionData({ abi, functionName: "setApprovalForAll", args: [OPENSEA_CONDUIT_ADDRESS, true] }), value: "0", label: "Allow OpenSea's conduit to transfer this collection’s NFTs for orders signed here or on OpenSea" };
   {
     const counter = await f.c.readContract({ blockNumber: f.block.number, address: SEAPORT_ADDRESS, abi, functionName: "getCounter", args: [input.seller] });
     const salt = BigInt(toHex(crypto.getRandomValues(new Uint8Array(32))));
@@ -212,6 +214,8 @@ export async function submitListing(env: Env, record: CollectionRecord, body: z.
     };
   }
   if (!f.approved) deny("Approve the exchange to transfer this NFT before listing it.");
+  const currentCounter = await f.c.readContract({ blockNumber: f.block.number, address: SEAPORT_ADDRESS, abi, functionName: "getCounter", args: [seller] });
+  if (currentCounter.toString() !== body.order.counter) deny("The seller’s Seaport counter changed. Review and sign a fresh listing.");
   const admission = await admitListing(env, record, body.order, body.signature, deny);
   const event: HubEvent = {
     type: "order.upsert",
@@ -254,6 +258,7 @@ export async function hubOrderPayload(env: Env, record: CollectionRecord, id: st
 export async function storedListing(env: Env, record: CollectionRecord, orderHashHex: string) {
   const raw = await hubOrderPayload(env, record, `native:${lower(orderHashHex)}`);
   const stored = parseStoredListing(raw);
+  if (stored && previousFeeWallet(env, raw, stored.order)) deny("This listing pays a former fee wallet. Cancel it on Seaport before listing again.");
   return stored ? { ...stored, raw } : null;
 }
 
@@ -280,6 +285,12 @@ export function listingSplit(raw: unknown, order: OrderComponentsJson) {
     priceWei: (sellerWei + feeWei + royaltyWei).toString(), hubFeeWei: feeWei.toString(), feeRecipient: fee ? lower(fee.recipient) : null,
     royaltyWei: royaltyWei.toString(), royaltyRecipient: royalty?.recipient ?? null, sellerWei: sellerWei.toString(),
   };
+}
+
+export function previousFeeWallet(env: Env, raw: unknown, order: OrderComponentsJson): boolean {
+  if (env.SUSPEND_PAST_FEE_LISTINGS !== "true") return false;
+  const paid = listingSplit(raw, order).feeRecipient;
+  return paid !== null && paid !== feeRecipient(env);
 }
 
 /** Only public payout values leave the book, including for orders admitted before a fee change. */

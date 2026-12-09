@@ -94,8 +94,11 @@ body.cart-open{overflow:hidden}
  * Engine markup that no shipped design styles. Today: the links an operator
  * declares in theme.json, shown as a group of their own.
  */
-export const ENGINE_BASE_OWN = `.theme-links{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px}
-.theme-links-label{color:var(--soft)}
+export const ENGINE_BASE_OWN = `.theme-links,.theme-links>*{all:revert!important;visibility:visible!important;opacity:1!important;position:static!important}
+.theme-links{display:flex!important;flex-wrap:wrap!important;align-items:baseline!important;gap:4px 14px!important}
+.theme-links-label{display:inline!important;font-weight:600!important}
+.theme-links a{text-decoration:underline!important}
+.theme-links a::before,.theme-links a::after{content:none!important}
 `;
 
 /**

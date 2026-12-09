@@ -74,6 +74,9 @@ export function templatePath(path) {
 }
 
 export function filesThatRun(path) {
+  // Also protect upgrades from a release whose manifest predates buildFiles.
+  if (['apps/api/src/ui/design-build.mjs', 'apps/api/src/ui/design-check.mjs', 'apps/api/src/ui/design-css.mjs',
+    'apps/api/src/ui/reserved-classes.mjs', 'examples/cloudflare-marketplace/assets.mjs'].includes(path)) return true;
   return /(?:^|\/)(?:\.github\/(?:workflows|actions)|\.circleci|\.buildkite)\//i.test(path) ||
     /^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|\.npmrc|update\.mjs|check-release\.mjs|build.*\.(?:[cm]?js|ts)|build(?:[.-].*)?\.json|(?:tsconfig|jsconfig|deno)(?:\..*)?\.json|db-setup\.mjs|schema\.sql|wrangler\.(?:jsonc?|toml)|vercel\.json|\.gitlab-ci\.ya?ml|bitbucket-pipelines\.ya?ml)$/i.test(basename(path));
 }
@@ -109,6 +112,9 @@ export function parseManifest(bytes) {
       typeof m.repository !== 'string' || !/^https:\/\/[\w.-]+\/[\w./-]+$/.test(m.repository) ||
       !m.files || typeof m.files !== 'object' || Array.isArray(m.files) || !Object.keys(m.files).length) {
     throw new Error('Invalid release.json metadata.');
+  }
+  if (m.buildFiles !== undefined && (!Array.isArray(m.buildFiles) || m.buildFiles.some(path => typeof path !== 'string' || m.files[path]?.layer !== 'engine'))) {
+    throw new Error('Invalid build files in release.json.');
   }
   const names = new Set(['release.json']);
   for (const [path, entry] of Object.entries(m.files)) {

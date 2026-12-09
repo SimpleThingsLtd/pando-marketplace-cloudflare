@@ -10,11 +10,14 @@
 // moves until a holder accepts. Accepting: allow the exchange to transfer the
 // NFT (skipped if already allowed), then send the sale.
 
-import { shownCurrency } from "./chains.js";
-import { onSiteChain } from "./chains.js";
-import { discardSent, followSent, loadSent, pageStorage, refreshSent, sendTracked, sentMarkup, trackSentHash } from "./sent.js";
+import { walletFormContext } from "./page-context.js";
+import { chainOf, onSiteChain, shownCurrency, siteChain } from "./chains.js";
+const { discardSent, followSent, loadSent, pageStorage, refreshSent, sendTracked, sentMarkup, trackSentHash } = /** @type {typeof import("./sent.js")} */
+  (await import(`./sent.js${new URL(import.meta.url).search}`));
 import { pinned, walletProvider } from "./wallet-provider.js";
-const { creatorLine, formatEth, parseEth, withDomainType } = await import(`./listing.js${new URL(import.meta.url).search}`);
+const { creatorLine, formatEth, parseEth, sellerTotal, withDomainType } = await import(`./listing.js${new URL(import.meta.url).search}`);
+const { CONDUIT, marketWarning, showEditedPrice } = await import(`./listing-review.js${new URL(import.meta.url).search}`);
+const { checkOfferPlan, checkWrapBalance, collectionOf, checkSalePlan, checkSaleHash, receiptSale } = await import(`./wallet-review.js${new URL(import.meta.url).search}`);
 const { pandoCopy } = await import(`./render.js${new URL(import.meta.url).search}`);
 
 const UINT = /^\d{1,78}$/;
@@ -68,7 +71,7 @@ function scopePicker(state, busy) {
 const ANOTHER = `<div class="bar"><button class="btn primary" type="button" data-offer-action="another">Make another offer</button></div>`;
 
 /** Said beside each wallet step before the signature: the Hub may still refuse the offer after it. */
-const STAYS = () => `If Pando refuses the offer at a later step, this stays in effect: wrapped ${shownCurrency("WETH")} stays in your wallet, and an allowance stays until you change it.`;
+const STAYS = () => `If Pando refuses the offer later, a completed ${shownCurrency("ETH")} wrap stays in effect and any remaining allowance can still be used.`;
 
 export function offerMarkup(state) {
   const trait = state.scope?.kind === "tokens" ? state.scope : null;
@@ -94,26 +97,29 @@ export function offerMarkup(state) {
     return `${head}<p class="list-done" role="status">Offer made: <b>${esc(formatEth(signed.amounts.priceWei))} ${shownCurrency("WETH")}</b> for ${who}, until ${esc(new Date(signed.amounts.expiration * 1000).toUTCString())}. It is on the book now; ${exact ? "the holder of this NFT" : made ? "a holder of one of them" : "any holder"} can accept it.${q > 1 ? ` Each sale buys one NFT, until ${q} have been bought.` : ""}</p><p class="note">The ${shownCurrency("WETH")} stays in your wallet until then. To cancel it, use Cancel under Your offers. That sends ${esc(signed.exchange)}'s own cancel from your wallet.</p>${ANOTHER}`;
   }
   const busy = ["preparing", "wrapping", "approving", "signing", "submitting"].includes(state.phase);
-  const a = state.prepared?.amounts;
+  const a = state.dirty ? null : state.prepared?.amounts;
   const q = Number(a?.quantity ?? 1);
   const most = q > 1 ? `<dt class="total">Most you spend, if all ${q} are bought</dt><dd class="total">${esc(formatEth(a.totalWei))} ${shownCurrency("WETH")}</dd>` : "";
-  const breakdown = a ? `<dl class="list-amounts"><dt>You offer${q > 1 ? ", for each NFT" : ""}</dt><dd>${esc(formatEth(a.priceWei))} ${shownCurrency("WETH")}</dd><dt>${pandoCopy("Hub fee")} (${esc(a.feeBps / 100)}%)</dt><dd>−${esc(formatEth(a.feeWei))} ${shownCurrency("WETH")}</dd>${creatorLine(a.royaltyWei, a.royaltyRecipient, "WETH")}<dt class="total">${q > 1 ? "Each seller receives" : "The seller receives"}</dt><dd class="total">${esc(formatEth(a.sellerWei))} ${shownCurrency("WETH")}</dd>${most}</dl><p class="note">${exact ? `For ${exact}.` : q > 1 ? `For up to ${q} NFTs, one from each holder ${state.prepared.scope?.kind === "tokens" ? `of one with ${esc(traitLabel(state.prepared.scope))} ` : ""}who chooses to sell you one.` : `For one NFT, whichever ${state.prepared.scope?.kind === "tokens" ? `holder of one with ${esc(traitLabel(state.prepared.scope))} chooses` : "a holder chooses"} to sell you.`} Settles through ${esc(state.prepared.exchange)}, an existing exchange contract that this site did not write. You hold ${esc(roughEth(a.wethWei))} ${shownCurrency("WETH")} now.${a.royaltyTokenId ? ` ${a.royaltyWei && a.royaltyWei !== "0" ? "The creator royalty is what" : "No creator royalty is what"} the collection reports for #${esc(a.royaltyTokenId)} at this price. The royalty is read again for the NFT a holder sells; if that NFT's royalty differs, ${pandoCopy("Pando will not settle the sale.").replace("Marketplace will", "this site will")}` : ""}</p>` : "";
+  const breakdown = a ? `<dl data-reviewed-terms class="list-amounts"><dt>You offer${q > 1 ? ", for each NFT" : ""}</dt><dd>${esc(formatEth(a.priceWei))} ${shownCurrency("WETH")}</dd><dt>${pandoCopy("Hub fee")} (${esc(a.feeBps / 100)}%)</dt><dd>−${esc(formatEth(a.feeWei))} ${shownCurrency("WETH")}</dd>${creatorLine(a.royaltyWei, a.royaltyRecipient, "WETH")}<dt class="total">${q > 1 ? "Each seller receives" : "The seller receives"}</dt><dd class="total">${esc(formatEth(a.sellerWei))} ${shownCurrency("WETH")}</dd>${most}</dl><p data-reviewed-terms class="note">${exact ? `For ${exact}.` : q > 1 ? `For up to ${q} NFTs, one from each holder ${state.prepared.scope?.kind === "tokens" ? `of one with ${esc(traitLabel(state.prepared.scope))} ` : ""}who chooses to sell you one.` : `For one NFT, whichever ${state.prepared.scope?.kind === "tokens" ? `holder of one with ${esc(traitLabel(state.prepared.scope))} chooses` : "a holder chooses"} to sell you.`} Settles through ${esc(state.prepared.exchange)}, an existing exchange contract that this site did not write. You hold ${esc(roughEth(a.wethWei))} ${shownCurrency("WETH")} now.${a.royaltyTokenId ? ` ${a.royaltyWei && a.royaltyWei !== "0" ? "The creator royalty is what" : "No creator royalty is what"} the collection reports for #${esc(a.royaltyTokenId)} at this price. The royalty is read again for the NFT a holder sells; if that NFT's royalty differs, ${pandoCopy("Pando will not settle the sale.").replace("Marketplace will", "this site will")}` : ""}</p>` : "";
+  const ids = !state.dirty && trait && state.prepared?.traitTokenIds;
+  const tokenList = ids?.length ? `<details data-reviewed-terms><summary>View ${esc(nfts(ids.length))} covered by this offer</summary><p>${ids.map(id => `<a href="${esc(chainOf(siteChain()).explorer)}/nft/${esc(collectionOf(state.base))}/${esc(id)}" target="_blank" rel="noopener noreferrer">#${esc(id)}</a>`).join(", ")}</p></details>` : "";
   const p = state.prepared;
   let action = "";
   if (state.sent) action = sentMarkup(state.sent, "offer");
   else if (!p || state.dirty) action = `<button class="btn primary" type="button" data-offer-action="prepare"${busy ? " disabled" : ""}>${state.phase === "preparing" ? "Checking…" : "Review offer"}</button>`;
-  else if (!p.walletEnabled) action = `<p class="note">Making offers from a wallet is switched off on this site.</p>`;
-  else if (p.wrap) action = `<button class="btn primary" type="button" data-offer-action="wrap"${busy ? " disabled" : ""}>${state.phase === "wrapping" ? "Waiting for the wrap…" : `1. Wrap ${shownCurrency("ETH")} in wallet`}</button><p class="note">${esc(p.wrap.label)}. Offers are paid in ${shownCurrency("WETH")}, which is ${shownCurrency("ETH")} in token form, one for one. One transaction; you pay its gas. ${pandoCopy(STAYS())}</p>`;
-  else if (p.approval) action = `<button class="btn primary" type="button" data-offer-action="approve"${busy ? " disabled" : ""}>${state.phase === "approving" ? "Waiting for the approval…" : `Allow ${shownCurrency("WETH")} in wallet`}</button><p class="note">${esc(p.approval.label)}. One transaction; you pay its gas. ${pandoCopy(STAYS())}</p>`;
-  else action = `<button class="btn primary" type="button" data-offer-action="sign"${busy ? " disabled" : ""}>${state.phase === "signing" ? "Sign in your wallet…" : state.phase === "submitting" ? "Making the offer…" : "Sign offer in wallet"}</button><p class="note">A signature, not a transaction: no gas, and nothing moves until a holder accepts.</p>`;
-  return `${head}${scopePicker(state, busy)}<div class="list-form"><label>Offer in ${shownCurrency("WETH")} <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-offer-price value="${esc(state.priceText)}" placeholder="0.005"${busy ? " disabled" : ""}></label>${state.tokenId === null ? `<label>How many <input type="number" inputmode="numeric" min="1" max="${MAX_QUANTITY}" step="1" data-offer-quantity value="${esc(state.quantityText)}"${busy ? " disabled" : ""}></label>` : ""}<label>Lasts <select data-offer-days${busy ? " disabled" : ""}>${[1, 7, 30].map((d) => `<option value="${d}"${state.days === d ? " selected" : ""}>${d} ${d === 1 ? "day" : "days"}</option>`).join("")}</select></label></div>${breakdown}<div class="bar">${action}</div><p class="purchase-status" role="status" aria-live="polite">${esc(pandoCopy(state.notice))}</p>`;
+  else if (!p.walletEnabled) action = `<button type="button" class="btn" data-offer-action="prepare" hidden>Review again</button><p data-reviewed-terms class="note">Making offers from a wallet is switched off on this site.</p>`;
+  else if (state.priceWarning && !state.priceAccepted) action = `<p data-reviewed-terms class="note" role="alert">${esc(state.priceWarning)}</p><button class="btn" type="button" data-offer-action="confirm-price">Keep this bid price</button>`;
+  else if (p.wrap) action = `<button class="btn primary" type="button" data-offer-action="wrap"${busy ? " disabled" : ""}>${state.phase === "wrapping" ? "Waiting for the wrap…" : `1. Wrap ${shownCurrency("ETH")} in wallet`}</button><p data-reviewed-terms class="note">Wrap ${esc(formatEth(BigInt(a.totalWei) - BigInt(a.wethWei)))} ${shownCurrency("ETH")} into ${shownCurrency("WETH")} one for one.${siteChain() === 1 ? " If you already approved OpenSea’s conduit, an unexpired bid you signed on OpenSea can use this WETH as soon as the wrap confirms." : ""} You pay gas for the wrap. ${pandoCopy(STAYS())}</p>`;
+  else if (p.approval) action = `<button class="btn primary" type="button" data-offer-action="approve"${busy ? " disabled" : ""}>${state.phase === "approving" ? "Waiting for the approval…" : `Allow ${shownCurrency("WETH")} in wallet`}</button><p data-reviewed-terms class="note">Allow OpenSea's conduit ${CONDUIT} to spend up to ${esc(formatEth(a.totalWei))} ${shownCurrency('WETH')}, including on bids you previously signed on OpenSea. One transaction; you pay its gas. ${pandoCopy(STAYS())}</p>`;
+  else action = `<button class="btn primary" type="button" data-offer-action="sign"${busy ? " disabled" : ""}>${state.phase === "signing" ? "Sign in your wallet…" : state.phase === "submitting" ? "Making the offer…" : "Sign offer in wallet"}</button><p data-reviewed-terms class="note">A signature, not a transaction: no gas, and nothing moves until a holder accepts.</p>`;
+  return `${head}${scopePicker(state, busy)}<div class="list-form"><label>Offer in ${shownCurrency("WETH")} <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-offer-price value="${esc(state.priceText)}" placeholder="0.005"${busy ? " disabled" : ""}></label>${state.tokenId === null ? `<label>How many <input type="number" inputmode="numeric" min="1" max="${MAX_QUANTITY}" step="1" data-offer-quantity value="${esc(state.quantityText)}"${busy ? " disabled" : ""}></label>` : ""}<label>Lasts <select data-offer-days${busy ? " disabled" : ""}>${[1, 7, 30].map((d) => `<option value="${d}"${state.days === d ? " selected" : ""}>${d} ${d === 1 ? "day" : "days"}</option>`).join("")}</select></label></div>${breakdown}${tokenList}<div class="bar">${action}</div><p class="purchase-status" role="status" aria-live="polite">${esc(pandoCopy(state.notice))}</p>`;
 }
 
 /** One offer, for the whole collection or one trait, from amount to signed order on the book. */
 export class OfferFlow {
-  /** @param {{ base: string, name: string, tokenId?: string | null, provider?: any, get?: (url: string) => Promise<any>, post: (url: string, body: unknown) => Promise<any>, onChange?: (state: OfferFlow) => void, sleep?: (ms: number) => Promise<void>, storage?: any }} options */
-  constructor({ base, name, tokenId = null, provider = null, get = null, post, onChange = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), storage = null }) {
-    Object.assign(this, { base, name, tokenId, provider, get, post, onChange, sleep, storage });
+  /** @param {{ base: string, name: string, tokenId?: string | null, feePolicy?: any, provider?: any, get?: (url: string) => Promise<any>, post: (url: string, body: unknown) => Promise<any>, onChange?: (state: OfferFlow) => void, sleep?: (ms: number) => Promise<void>, storage?: any }} options */
+  constructor({ base, name, tokenId = null, feePolicy = null, provider = null, get = null, post, onChange = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), storage = null }) {
+    Object.assign(this, { base, name, tokenId, feePolicy, provider, get, post, onChange, sleep, storage });
     // A wrap or approval the wallet has sent, until it is resolved (sent.js).
     this.sentKey = tokenId === null ? `${base}:offer` : `${base}:offer:${tokenId}`;
     this.sent = loadSent(this);
@@ -124,6 +130,8 @@ export class OfferFlow {
     this.phase = "idle";
     this.priceText = "";
     this.days = 7;
+    this.inputVersion = 0;
+    this.priceAccepted = false;
     // How many NFTs the offer buys at most, as typed ("1" by default; an offer on one NFT is always 1).
     this.quantityText = "1";
     this.prepared = null;
@@ -146,7 +154,9 @@ export class OfferFlow {
     if (key === scopeKey(this.scope)) return;
     const trait = key ? this.traits?.traits.find((t) => `${t.type}${SEP}${t.value}` === key) : null;
     this.scope = trait ? { kind: "tokens", traitType: trait.type, traitValue: trait.value, count: trait.count } : { kind: "collection" };
-    if (this.prepared) this.dirty = true;
+    this.inputVersion++;
+    this.priceAccepted = false;
+    if (this.prepared) { this.dirty = true; this.notice = "Offer details changed. Review again."; }
     if (this.phase === "made") { this.phase = "idle"; this.prepared = null; this.dirty = false; }
     this.changed();
   }
@@ -163,17 +173,36 @@ export class OfferFlow {
   }
   setAccount(account) {
     const next = ADDRESS.test(account ?? "") ? account.toLowerCase() : null;
-    if (next !== this.account) { this.prepared = null; this.notice = ""; if (this.phase !== "made") this.phase = "idle"; }
+    if (next !== this.account) { this.inputVersion++; this.priceAccepted = false; this.prepared = null; this.notice = ""; if (this.phase !== "made") this.phase = "idle"; }
     this.account = next;
     this.changed();
   }
   setInput(priceText, days, quantityText = this.quantityText) {
-    if (priceText !== this.priceText || days !== this.days || quantityText !== this.quantityText) this.dirty = Boolean(this.prepared);
+    if (priceText !== this.priceText || days !== this.days || quantityText !== this.quantityText) {
+      this.inputVersion++;
+      this.dirty = Boolean(this.prepared);
+      this.priceAccepted = false;
+      if (this.dirty) this.notice = "Offer details changed. Review again.";
+    }
     this.priceText = priceText;
     this.days = days;
     this.quantityText = quantityText;
   }
+  get priceWarning() { return marketWarning(this.prepared?.amounts, "bid", value => formatEth(value) + " " + shownCurrency("ETH")); }
+  confirmPrice() { if (this.phase === "idle" && !this.dirty && this.priceWarning) { this.priceAccepted = true; this.changed(); } }
+  checkPlan(plan) {
+    checkOfferPlan(plan, { collection: collectionOf(this.base), buyer: this.account, priceWei: parseEth(this.priceText),
+      quantity: this.tokenId === null ? parseQuantity(this.quantityText) : 1, durationSeconds: this.days * 86400, scope: this.scope }, this.feePolicy);
+  }
+  checkReviewed(plan) {
+    if (this.prepared !== plan || this.dirty || !plan.walletEnabled || this.priceWarning && !this.priceAccepted)
+      throw new Error("Review the current offer details before opening your wallet.");
+    this.checkPlan(plan);
+  }
   async prepare() {
+    if (this.phase !== "idle") return;
+    const version = this.inputVersion;
+    this.priceAccepted = false;
     const priceWei = parseEth(this.priceText);
     if (!priceWei) { this.notice = `Enter an amount in ${shownCurrency("WETH")} above zero.`; return this.changed(); }
     const quantity = this.tokenId === null ? parseQuantity(this.quantityText) : 1;
@@ -183,7 +212,10 @@ export class OfferFlow {
     this.changed();
     try {
       const scope = this.scope.kind === "tokens" ? { kind: "tokens", traitType: this.scope.traitType, traitValue: this.scope.traitValue } : this.scope;
-      this.prepared = await this.post(`${this.base}/offers/prepare`, { buyer: this.account, priceWei, durationSeconds: this.days * 86_400, scope, quantity });
+      const next = await this.post(`${this.base}/offers/prepare`, { buyer: this.account, priceWei, durationSeconds: this.days * 86_400, scope, quantity });
+      if (this.inputVersion !== version) throw new Error("Offer details changed. Review again.");
+      this.checkPlan(next);
+      this.prepared = next;
       this.dirty = false;
       this.notice = this.prepared.wrap ? `First wrap enough ${shownCurrency("ETH")} into ${shownCurrency("WETH")}.` : this.prepared.approval ? `Next, allow the exchange to spend the ${shownCurrency("WETH")} if a holder accepts.` : "Check the amounts, then sign.";
     } catch (error) { this.prepared = null; this.notice = failure(error, "No offer was made."); }
@@ -191,8 +223,9 @@ export class OfferFlow {
     this.changed();
   }
   async step(kind) {
-    const tx = this.prepared?.[kind === "wrapping" ? "wrap" : "approval"];
-    if (!tx || !this.provider || refreshSent(this)) return;
+    const p = this.prepared;
+    const tx = p?.[kind === "wrapping" ? "wrap" : "approval"];
+    if (!tx || !this.provider || this.phase !== "idle" || refreshSent(this)) return;
     const wallet = pinned(this.provider);
     // The sender is the account this operation started on, never the connection when the hash arrives.
     const from = wallet.account ?? this.account;
@@ -200,7 +233,10 @@ export class OfferFlow {
     this.notice = "Confirm in your wallet.";
     this.changed();
     try {
+      this.checkReviewed(p);
       await checkWallet(wallet, this.account);
+      if (kind === "wrapping") await checkWrapBalance(wallet, from, p.amounts);
+      this.checkReviewed(p);
       const { outcome } = await sendTracked(this, wallet, { from, kind, what: kind === "wrapping" ? "wrap" : "approval", tx });
       this.phase = "idle";
       if (outcome === "confirmed") return await this.prepare();
@@ -225,13 +261,15 @@ export class OfferFlow {
   }
   async sign() {
     const p = this.prepared;
-    if (!p?.typedData || !this.provider) return;
+    if (!p?.typedData || !this.provider || this.phase !== "idle" || refreshSent(this)) return;
     const wallet = pinned(this.provider);
     this.phase = "signing";
     this.notice = "Sign the offer in your wallet.";
     this.changed();
     try {
+      this.checkReviewed(p);
       await checkWallet(wallet, this.account);
+      this.checkReviewed(p);
       const signature = await wallet.request({ method: "eth_signTypedData_v4", params: [this.account, JSON.stringify(withDomainType(p.typedData))] });
       if (!/^0x[0-9a-fA-F]{130}$/.test(signature ?? "")) throw new Error("The wallet returned an unexpected signature. No offer was made.");
       this.phase = "submitting";
@@ -255,20 +293,21 @@ export class OfferFlow {
 
 export function acceptMarkup(state) {
   if (!state.account || state.account !== state.owner) return "";
-  if (state.phase === "sold") return `<h3 class="list-title">Sold #${esc(state.tokenId)}</h3><p class="list-done" role="status">You accepted the offer and received <b>${esc(formatEth((state.sold ?? state.review).amounts.sellerWei))} ${shownCurrency("WETH")}</b>. The NFT is the buyer's now.</p>`;
+  if (state.phase === "confirmed") return `<p role="status">Transaction confirmed. The receipt did not verify the transfer of #${esc(state.tokenId)}. Check the transaction in your wallet.</p>`;
+  if (state.phase === "sold") return `<h3 class="list-title">Sold #${esc(state.tokenId)}</h3><p class="list-done" role="status">The receipt shows your NFT left your wallet.${state.sold.receivedWei != null ? ` You received <b>${esc(formatEth(state.sold.receivedWei))} ${shownCurrency("WETH")}</b> before gas.` : " The receipt does not report the amount paid."}</p>`;
   const best = state.offers[0];
   if (!best && !state.sent) return "";
   if (!best) return `<h3 class="list-title">Sell #${esc(state.tokenId)} now</h3>${sentMarkup(state.sent, "accept")}<p class="purchase-status" role="status" aria-live="polite">${esc(pandoCopy(state.notice))}</p>`;
   const busy = ["reviewing", "approving", "selling"].includes(state.phase);
-  const r = state.review;
-  const a = r?.amounts ?? { priceWei: best.priceWei, royaltyWei: best.royaltyWei, royaltyRecipient: best.royaltyRecipient, feeWei: best.feeWei, sellerWei: best.sellerWei };
+  const r = state.review?.reviewExpiresAt > Date.now() / 1000 ? state.review : null;
+  const a = r?.amounts ?? best;
   const others = state.offers.length > 1 ? pandoCopy(` · ${state.offers.length} Pando offers`) : "";
   const trait = best.scope?.kind === "tokens" ? best.scope : null;
-  const amounts = `<dl class="list-amounts"><dt>Offer</dt><dd>${esc(formatEth(a.priceWei))} ${shownCurrency("WETH")}</dd><dt>${pandoCopy("Hub fee")}</dt><dd>−${esc(formatEth(a.feeWei))} ${shownCurrency("WETH")}</dd>${creatorLine(a.royaltyWei, a.royaltyRecipient, "WETH")}<dt class="total">You receive</dt><dd class="total">${esc(formatEth(a.sellerWei))} ${shownCurrency("WETH")}</dd></dl>`;
+  const amounts = `<dl class="list-amounts"><dt>Offer</dt><dd>${esc(formatEth(a.priceWei))} ${shownCurrency("WETH")}</dd><dt>${pandoCopy("Hub fee")}</dt><dd>−${esc(formatEth(a.feeWei))} ${shownCurrency("WETH")}</dd>${creatorLine(a.royaltyWei, a.royaltyRecipient, "WETH")}${sellerTotal(a, "WETH")}</dl>`;
   let action;
   if (state.sent) action = sentMarkup(state.sent, "accept");
   else if (!r) action = `<button class="btn primary" type="button" data-accept-action="review"${busy ? " disabled" : ""}>${state.phase === "reviewing" ? "Checking…" : "Review sale"}</button>`;
-  else if (r.approval) action = `<button class="btn primary" type="button" data-accept-action="approve"${busy ? " disabled" : ""}>${state.phase === "approving" ? "Waiting for the approval…" : "1. Approve in wallet"}</button><p class="note">${esc(r.approval.label)}. One transaction; you pay its gas.</p>`;
+  else if (r.approval) action = `<button class="btn primary" type="button" data-accept-action="approve"${busy ? " disabled" : ""}>${state.phase === "approving" ? "Waiting for the approval…" : "1. Approve in wallet"}</button><p class="note">Allow OpenSea's conduit ${CONDUIT} to move NFT #${esc(state.tokenId)}, including for your previously signed OpenSea orders. One transaction; you pay its gas.</p>`;
   else action = `<button class="btn primary" type="button" data-accept-action="sell"${busy ? " disabled" : ""}>${state.phase === "selling" ? "Waiting for the sale…" : "Accept offer in wallet"}</button><p class="note">Checked just now in a simulation from your wallet: the NFT goes to the buyer and you receive the amount above, in ${shownCurrency("WETH")}. You pay the gas.</p>`;
   return `<h3 class="list-title">Sell #${esc(state.tokenId)} now${esc(others)}</h3><p class="note">${pandoCopy("The best Pando offer")} for ${trait ? `any NFT with ${esc(traitLabel(trait))}, which #${esc(state.tokenId)} has` : "any NFT in this collection"}, from ${esc(best.maker.slice(0, 6))}…${esc(best.maker.slice(-4))}.</p>${amounts}<div class="bar">${action}</div><p class="purchase-status" role="status" aria-live="polite">${esc(pandoCopy(state.notice))}</p>`;
 }
@@ -299,18 +338,28 @@ export class AcceptFlow {
   /** The live Hub offers this NFT can fill: every collection offer, and a trait offer only if the Hub says the NFT is in its set. */
   async load() {
     try {
-      const { data } = await this.get(`${this.base}/offers?tokenId=${encodeURIComponent(this.tokenId)}`);
+      const { data } = await this.get(`${this.base}/offers?tokenId=${encodeURIComponent(this.tokenId)}&seller=${encodeURIComponent(this.owner)}`);
       this.offers = (data ?? []).filter((o) => (o.scope?.kind === "collection" || (["tokens", "token"].includes(o.scope?.kind) && o.covers === true)) && o.maker?.toLowerCase() !== this.owner);
     } catch { this.offers = []; }
   }
+  checkPlan(plan, best = this.offers[0]) {
+    const a = plan.amounts;
+    const sale = { ...plan, venue: "hub", id: best.orderHash, currency: "WETH", amounts: {
+      grossWei: a.priceWei, venueFeeWei: a.royaltyWei, hubFeeWei: a.feeWei, sellerWei: a.sellerWei,
+      walletProceedsWei: a.walletProceedsWei, minimumWei: a.walletProceedsWei ?? a.sellerWei, royaltyWei: a.royaltyWei, royaltyRecipient: a.royaltyRecipient } };
+    return checkSalePlan(sale, { ...best, id: best.orderHash, venue: "hub", currency: "WETH" }, this);
+  }
   async reviewSale() {
     const best = this.offers[0];
-    if (!best) return;
+    if (!best || this.phase !== "idle" || this.account !== this.owner) return;
     this.phase = "reviewing";
     this.notice = "";
     this.changed();
     try {
-      this.review = await this.post(`${this.base}/offers/${best.orderHash}/accept`, { seller: this.account, tokenId: this.tokenId });
+      const plan = await this.post(`${this.base}/offers/${best.orderHash}/accept`, { seller: this.account, tokenId: this.tokenId });
+      if (this.account !== this.owner || this.offers[0] !== best) throw new Error("Review the current offer again.");
+      this.checkPlan(plan, best);
+      this.review = plan;
       this.notice = this.review.approval ? "First allow the exchange to transfer this NFT." : "Check the amount, then accept.";
     } catch (error) {
       this.review = null;
@@ -322,7 +371,8 @@ export class AcceptFlow {
     this.changed();
   }
   async approve() {
-    if (!this.review?.approval || !this.provider || refreshSent(this)) return;
+    const plan = this.review;
+    if (!plan?.approval || !this.provider || this.phase !== "idle" || refreshSent(this)) return;
     const wallet = pinned(this.provider);
     // The sender is the account this operation started on, never the connection when the hash arrives.
     const from = wallet.account ?? this.account;
@@ -330,18 +380,21 @@ export class AcceptFlow {
     this.notice = "Confirm the approval in your wallet.";
     this.changed();
     try {
+      this.checkPlan(plan);
       await checkWallet(wallet, this.account);
-      const { outcome, sent } = await sendTracked(this, wallet, { from, kind: "approval", what: "approval", tx: this.review.approval });
+      if (this.review !== plan) throw new Error("Review this offer again.");
+      this.checkPlan(plan);
+      const { outcome, sent } = await sendTracked(this, wallet, { from, kind: "approval", what: "approval", tx: plan.approval, extra: { orderHash: this.offers[0].orderHash } });
       this.phase = "idle";
       return await this.settled(outcome, sent);
-    } catch (error) { this.notice = failure(error, "Nothing was sold."); }
+    } catch (error) { this.review = null; this.notice = failure(error, "Nothing was sold."); }
     this.phase = "idle";
     this.changed();
   }
   async sell() {
     const review = this.review;
     const tx = review?.transaction;
-    if (!tx || !this.provider || refreshSent(this)) return;
+    if (!tx || !this.provider || this.phase !== "idle" || refreshSent(this)) return;
     const wallet = pinned(this.provider);
     // The sender is the account this operation started on, never the connection when the hash arrives.
     const from = wallet.account ?? this.account;
@@ -349,7 +402,12 @@ export class AcceptFlow {
     this.notice = "Confirm the sale in your wallet.";
     this.changed();
     try {
+      const inspected = this.checkPlan(review);
+      const hash = this.offers[0].orderHash;
       await checkWallet(wallet, this.account);
+      await checkSaleHash(wallet, inspected, hash);
+      if (this.review !== review || this.offers[0]?.orderHash !== hash) throw new Error("Review this offer again.");
+      this.checkPlan(review);
       const { outcome, sent } = await sendTracked(this, wallet, { from, kind: "sale", what: "sale", tx, extra: { amounts: review.amounts } });
       this.phase = "idle";
       return await this.settled(outcome, sent);
@@ -362,8 +420,8 @@ export class AcceptFlow {
   }
   /** What follows a held transaction's outcome. A transaction still unresolved stays held (sent.js). */
   async settled(outcome, sent) {
-    if (outcome === "confirmed" && sent.kind === "approval") return this.reviewSale();
-    if (outcome === "confirmed" && sent.kind === "sale") { this.sold = { amounts: sent.amounts }; this.phase = "sold"; this.notice = ""; }
+    if (outcome === "confirmed" && sent.kind === "approval") { this.review = null; if (sent.orderHash === this.offers[0]?.orderHash) return this.reviewSale(); }
+    if (outcome === "confirmed" && sent.kind === "sale") { this.sold = { amounts: sent.amounts, ...receiptSale(this.confirmedReceipt, this, "WETH") }; this.phase = this.sold.moved ? "sold" : "confirmed"; this.notice = ""; }
     else if ((outcome === "failed" || outcome === "replaced") && sent.kind === "sale") this.review = null;
     this.changed();
   }
@@ -418,10 +476,11 @@ function tabStorage(win) {
 export function mountOffer(host, { document: doc = document, window: win = window } = {}) {
   if (!host || host.dataset.mounted === "1") return null;
   const { offerBase: base, offerName: name, offerToken: tokenId } = host.dataset;
-  if (!base) return null;
+  const context = walletFormContext(doc, base);
+  if (!context) return null;
   host.dataset.mounted = "1";
   const flow = new OfferFlow({
-    base, name: name || "NFT", tokenId: tokenId ?? null, provider: walletProvider(win), get: getJson, post: postJson, storage: tabStorage(win),
+    base: context.base, feePolicy: context.feePolicy, name: name || "NFT", tokenId: tokenId ?? null, provider: walletProvider(win), get: getJson, post: postJson, storage: tabStorage(win),
     onChange: (state) => {
       host.innerHTML = offerMarkup(state);
       // A new offer shows under Your offers (cancel.js), with its Cancel button.
@@ -440,7 +499,7 @@ export function mountOffer(host, { document: doc = document, window: win = windo
   // The wallet's own Hub offers on this collection, and their cancel (cancel.js).
   void import(`./cancel.js${new URL(import.meta.url).search}`).then(({ addYourOrders }) => addYourOrders(host, "bid", tokenId ?? null, { document: doc, window: win })).catch(() => {});
   const read = () => flow.setInput(host.querySelector("[data-offer-price]")?.value ?? flow.priceText, Number(host.querySelector("[data-offer-days]")?.value ?? flow.days), host.querySelector("[data-offer-quantity]")?.value ?? flow.quantityText);
-  host.addEventListener("input", read);
+  host.addEventListener("input", () => { read(); showEditedPrice(host, "offer", flow); });
   // As in listing.js: only the expiry choice redraws, so a click is never swallowed.
   host.addEventListener("change", (event) => {
     if (event.target instanceof HTMLSelectElement && event.target.matches("[data-offer-scope]")) { read(); flow.setScope(event.target.value); return; }
@@ -453,6 +512,7 @@ export function mountOffer(host, { document: doc = document, window: win = windo
     read();
     if (action === "connect") doc.getElementById("wallet-button")?.click();
     else if (action === "prepare") void flow.prepare();
+    else if (action === "confirm-price") flow.confirmPrice();
     else if (action === "wrap") void flow.step("wrapping");
     else if (action === "approve") void flow.step("approving");
     else if (action === "sign") void flow.sign();
@@ -468,7 +528,7 @@ export function mountOffer(host, { document: doc = document, window: win = windo
 export function mountAccept(host, { document: doc = document, window: win = window } = {}) {
   if (!host || host.dataset.mounted === "1") return null;
   const { acceptBase: base, acceptToken: tokenId, acceptOwner: owner } = host.dataset;
-  if (!base || !UINT.test(tokenId ?? "") || !ADDRESS.test(owner ?? "")) return null;
+  if (!walletFormContext(doc, base) || !UINT.test(tokenId ?? "") || !ADDRESS.test(owner ?? "")) return null;
   host.dataset.mounted = "1";
   const flow = new AcceptFlow({ base, tokenId, owner, provider: walletProvider(win), get: getJson, post: postJson, storage: tabStorage(win), onChange: (state) => { host.innerHTML = acceptMarkup(state); } });
   followWallet(host, flow, doc, win);

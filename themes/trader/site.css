@@ -859,6 +859,7 @@ h1,h2,h3,p,dl,dd,figure{margin:0}
 }
 .purchase-quote dt{color:var(--soft)}
 .purchase-quote dd{text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.purchase-quote dd:has(.seaport-cart-included,.listing-split){grid-column:1/-1;text-align:left}
 .purchase-quote .note{font-size:13px}
 .purchase-status{margin-top:14px;font-size:14px;color:var(--soft);min-height:21px}
 .purchase-recovery{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px}
@@ -1111,7 +1112,7 @@ footer nav{display:flex;gap:18px}
 @media (min-width:760px){
   .wrap{padding:0 32px}
   .intro{padding:72px 0 34px}
-  .here-label{display:none}
+  .here-label{color:var(--soft);font-weight:400}
   .rows-head{display:grid}
   .rows-head,.row{grid-template-columns:minmax(0,2.3fr) 1fr 1.1fr .7fr 1fr}
   .rows-head span:nth-child(n+2){text-align:right}

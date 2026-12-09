@@ -84,6 +84,14 @@ export interface CollectionRecord {
   addedAt: number;
 }
 
+/** Show current comparable book prices alongside a listing or bid before a wallet is asked. */
+export function marketReferences(record: CollectionRecord, showOpenSea: boolean) {
+  const wei = (point: PricePoint | null) => point && (!point.expiresAt || point.expiresAt > Date.now() / 1000)
+    && (!point.currency || ["ETH", "WETH", "SepoliaETH", "Sepolia WETH"].includes(point.currency)) ? point.takerWei : null;
+  const point = (best: PricePoint | null, other: PricePoint | null | undefined) => showOpenSea ? best : other !== undefined ? other : best?.source === "opensea" ? null : best;
+  return { floorWei: wei(point(record.floor, record.otherFloor)), bestOfferWei: wei(point(record.bestBid, record.otherBestBid)) };
+}
+
 /** What a caller supplies to add a collection. The registry fills in the rest. */
 export type NewCollection = Pick<CollectionRecord, "chainId" | "address" | "name" | "standard" | "status" | "origin"> &
   Partial<Pick<CollectionRecord, "slug" | "description" | "openseaSlug" | "imageSource" | "totalSupply">>;

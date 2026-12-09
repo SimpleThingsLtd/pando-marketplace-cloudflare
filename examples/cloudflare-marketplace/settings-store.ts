@@ -6,7 +6,7 @@ import { CLAIM_ATTEMPTS, CLAIM_WINDOW_MS, readStoredSettings, storedOrderBinding
 import type { OperatorBindings } from "./config.ts";
 import { collectionKey } from "../../apps/api/src/env.ts";
 import type { CollectionBook } from "../../apps/api/src/book.ts";
-import type { NativeOrder } from "../operator-ink/native-orders.ts";
+import { inkRoomProblem, MAX_INK_ORDERS, type InkExposure, type InkGuardState, type NativeOrder } from "../operator-ink/native-orders.ts";
 import { inkR2 } from "./ink-store.ts";
 import { textVariables } from "../operator-setup/variables.ts";
 import { bindingsAtPlacement, SETTINGS_NAME, type Placement } from "./placement.ts";
@@ -131,11 +131,68 @@ export class OperatorSettingsStorage extends DurableObject<OperatorBindings> {
     });
   }
 
+  /** Index immutable R2 orders already present on an upgraded site. A large backfill resumes at its last page. */
+  private async prepareInkIndex() {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS ink_orders (
+        id TEXT PRIMARY KEY, maker TEXT NOT NULL, token_id TEXT NOT NULL, expires INTEGER NOT NULL,
+        counter TEXT NOT NULL, state TEXT NOT NULL, pending TEXT
+      );
+      CREATE INDEX IF NOT EXISTS ink_by_maker ON ink_orders(maker, expires);
+      CREATE TABLE IF NOT EXISTS ink_backfill (singleton INTEGER PRIMARY KEY, cursor TEXT);
+    `);
+    const blobs = inkR2(this.env.MEDIA);
+    // Complete an interrupted write from the signed order journal before answering another guard.
+    for (const row of this.sql.exec<{ id: string; pending: string }>("SELECT id, pending FROM ink_orders WHERE pending IS NOT NULL").toArray()) {
+      await blobs.insert(JSON.parse(row.pending) as NativeOrder);
+      this.sql.exec("UPDATE ink_orders SET pending = NULL WHERE id = ?", row.id);
+    }
+    let marker = this.sql.exec<{ cursor: string | null }>("SELECT cursor FROM ink_backfill WHERE singleton = 1").toArray()[0];
+    for (let pages = 0; !marker || marker.cursor !== null; pages++) {
+      if (pages >= 16) throw new Error("Indexing saved listings. Retry the review.");
+      const page = await blobs.page(marker?.cursor ?? null);
+      this.ctx.storage.transactionSync(() => {
+        for (const row of page.rows) {
+          this.sql.exec("INSERT OR IGNORE INTO ink_orders VALUES (?, ?, ?, ?, ?, 'active', NULL)",
+            row.orderHash, row.order.offerer.toLowerCase(), row.order.offer[0]!.identifierOrCriteria, Number(row.order.endTime), row.order.counter);
+        }
+        this.sql.exec("INSERT OR REPLACE INTO ink_backfill VALUES (1, ?)", page.next);
+      });
+      marker = { cursor: page.next };
+    }
+  }
+
+  private inkMakerRows(maker: string, tokenId: string) {
+    return this.sql.exec<InkExposure>(
+      `SELECT id, token_id AS tokenId, counter FROM ink_orders WHERE maker = ?1 AND state != 'closed' AND expires > ?2
+       ORDER BY token_id = ?3 DESC LIMIT ?4`, maker.toLowerCase(), Math.floor(Date.now()/1000), tokenId, MAX_INK_ORDERS).toArray();
+  }
+
+  inkExposure(maker: string, tokenId: string) {
+    return this.mutate(async () => { await this.prepareInkIndex(); return this.inkMakerRows(maker, tokenId); });
+  }
+
+  observeInk(id: string, state: InkGuardState): Promise<InkGuardState> {
+    return this.mutate(async () => {
+      await this.prepareInkIndex();
+      if (state !== "active") this.sql.exec("UPDATE ink_orders SET state = ? WHERE id = ? AND state != 'closed'", state, id);
+      return this.sql.exec<{ state: InkGuardState }>("SELECT state FROM ink_orders WHERE id = ?", id).one().state;
+    });
+  }
+
   admitInk(binding: string | null, order: NativeOrder) {
     return this.mutate(async () => {
+      await this.prepareInkIndex();
       const store = inkR2(this.env.MEDIA);
-      if (storedOrderBinding(this.read()) !== binding) return await store.get(order.orderHash) ? false : null;
-      return store.insert(order);
+      if (await store.get(order.orderHash)) return false;
+      if (storedOrderBinding(this.read()) !== binding) return null;
+      const maker = order.order.offerer.toLowerCase(), tokenId = order.order.offer[0]!.identifierOrCriteria;
+      const problem = inkRoomProblem(this.inkMakerRows(maker, tokenId), tokenId);
+      if (problem) return { refused: problem };
+      this.sql.exec("INSERT INTO ink_orders VALUES (?, ?, ?, ?, ?, 'active', ?)", order.orderHash, maker, tokenId, Number(order.order.endTime), order.order.counter, JSON.stringify(order));
+      const added = await store.insert(order);
+      this.sql.exec("UPDATE ink_orders SET pending = NULL WHERE id = ?", order.orderHash);
+      return added;
     });
   }
 

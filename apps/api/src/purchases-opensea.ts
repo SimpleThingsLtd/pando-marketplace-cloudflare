@@ -137,13 +137,13 @@ export function checkAtomicOpenSeaFill(fill: FulfillmentTransaction): boolean {
 
 export async function quoteOpenSeaPurchase(env: Env, input: Parameters<typeof openSeaPurchaseCall>[1]) {
   const started = Date.now();
-  const { transaction, fill, endTime } = await prepareOpenSeaPurchase(env, input);
+  const { transaction, fill, endTime } = await prepareOpenSeaPurchase(env, { ...input, atomic: true });
   const value = transaction.value;
-  const order = input.atomic ? fulfillmentToCartOrder(fill, {
+  const order = fulfillmentToCartOrder(fill, {
     orderHash: input.orderHash!, collection: input.collection, tokenId: input.tokenIds[0]!, buyer: input.buyer,
-  }) : null;
+  });
   const simulation = await simulatePurchase(env, input.buyer.toLowerCase(), transaction,
-    order ? (client, block) => checkOpenSeaOrderHash(client, order, block) : undefined);
+    (client, block) => checkOpenSeaOrderHash(client, order, block));
   return {
     transaction, quotedValueWei: value, maximumValueWei: value,
     expiresAt: seaportQuoteExpiry(started, [endTime]), simulation, feeWei: "0" as const,

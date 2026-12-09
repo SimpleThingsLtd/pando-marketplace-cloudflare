@@ -1,9 +1,10 @@
 import { buildNativeListing, checkNativeListing, compromisedIn, orderHash, verifyOrderSignature, type OrderComponentsJson } from "@hub/shared";
-import { TransactionNotFoundError, TransactionReceiptNotFoundError, concatHex, keccak256, parseEventLogs, parseAbi, toHex, zeroAddress, zeroHash, type Address, type Hex } from "viem";
+import { TransactionNotFoundError, TransactionReceiptNotFoundError, concatHex, decodeFunctionResult, encodeFunctionData, keccak256, parseEventLogs, parseAbi, toHex, zeroAddress, zeroHash, type Address, type Hex } from "viem";
 import { z } from "zod";
+import { cancelAbi } from "../../apps/api/src/cancel.ts";
 import { thinkers } from "./config.ts";
 import { approvalTx, cancelTx, exchange, fillTx, orderNamespace } from "./native-tx.ts";
-import { canonical, checkCancel, checkFill, listingState, ordinaryWallet, requireNative, seaportStatus, type InkHead } from "./native-chain.ts";
+import { canonical, checkCancel, checkFill, listingState, NativeRefused, ordinaryWallet, requireNative, seaportStatus, type InkHead } from "./native-chain.ts";
 
 export const hash = z.string().regex(/^0x[0-9a-f]{64}$/);
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/).transform(s => s.toLowerCase() as Address)
@@ -36,11 +37,58 @@ export const receipt = z.discriminatedUnion("kind", [
 ]);
 export type Fee = { feeBps: number; feeRecipient?: string };
 export type NativeOrder = { order: OrderComponentsJson; signature: Hex; orderHash: Hex; priceWei: string; fee: Fee };
-export type NativeStore = {
+export type NativeBlobs = {
   insert: (row: NativeOrder) => Promise<boolean>;
   get: (id: string) => Promise<NativeOrder | null>;
   page: (after: string | null) => Promise<{ rows: NativeOrder[]; next: string | null }>;
 };
+
+export type InkGuardState = "active" | "suspended" | "closed";
+export type InkExposure = { id: string; tokenId: string; counter: string };
+export type NativeStore = NativeBlobs & {
+  exposure: (maker: string, tokenId: string) => Promise<InkExposure[]>;
+  observe: (id: string, state: InkGuardState) => Promise<InkGuardState>;
+};
+
+export const MAX_INK_ORDERS = 100;
+export function inkRoomProblem(rows: { id: string; tokenId: string }[], tokenId: string): string | null {
+  const match = rows.find(row => row.tokenId === tokenId);
+  if (match) return `Cancel the existing signed listing for NFT #${tokenId} before continuing. Order ${match.id}.`;
+  if (rows.length >= MAX_INK_ORDERS) return `One maker may have up to ${MAX_INK_ORDERS} unexpired listings. Cancel a listing first.`;
+  return null;
+}
+
+async function ensureInkRoom(h: InkHead, store: NativeStore, maker: Address, tokenId: string, submitting?: string) {
+  const exposure = async () => (await store.exposure(maker, tokenId)).filter(row => row.id !== submitting);
+  let rows = await exposure();
+  // A finalized fill, cancel or counter change frees a slot, including cancellations made elsewhere.
+  const relevant = rows.length >= MAX_INK_ORDERS ? rows : rows.filter(row => row.tokenId === tokenId);
+  if (relevant.length) {
+    const final = await h.client.getBlock({ blockTag: "finalized" });
+    requireNative(final.number !== null && final.number <= h.block, "The finalized Ink block could not be verified.");
+    const calls = [
+      { to: exchange, data: encodeFunctionData({ abi: cancelAbi, functionName: "getCounter", args: [maker] }) },
+      ...relevant.map(row => ({ to: exchange, data: encodeFunctionData({
+        abi: cancelAbi, functionName: "getOrderStatus", args: [row.id as Hex],
+      }) })),
+    ];
+    // One RPC call at the finalized state for the whole bounded set. Only Seaport's read methods are simulated.
+    const result = await h.client.request({ method: "eth_simulateV1", params: [{ blockStateCalls: [{ calls }],
+      validation: false }, toHex(final.number)] } as never) as { calls: { status: string; returnData: Hex }[] }[];
+    const answers = result[0]?.calls;
+    requireNative(answers?.length === calls.length && answers.every(a => a.status === "0x1"), "The existing signed listings could not be verified.");
+    const counter = decodeFunctionResult({ abi: cancelAbi, functionName: "getCounter", data: answers[0]!.returnData });
+    const closed = relevant.filter((row, i) => {
+      const status = decodeFunctionResult({ abi: cancelAbi, functionName: "getOrderStatus", data: answers[i + 1]!.returnData });
+      return counter > BigInt(row.counter) || status[1] || (status[3] > 0n && status[2] >= status[3]);
+    });
+    requireNative((await h.client.getBlock({ blockNumber: final.number })).hash === final.hash, "The finalized Ink block changed.");
+    for (const row of closed) await store.observe(row.id, "closed");
+    rows = await exposure();
+  }
+  const problem = inkRoomProblem(rows, tokenId);
+  if (problem) throw new NativeRefused(problem);
+}
 
 async function build(h: InkHead, input: z.infer<typeof terms>, fee: Fee, origin: string) {
   const { maker, tokenId, priceWei, start, days, salt } = input;
@@ -56,7 +104,8 @@ async function build(h: InkHead, input: z.infer<typeof terms>, fee: Fee, origin:
   return { typedData, state, id: orderHash(typedData.message) };
 }
 
-export async function prepare(h: InkHead, input: z.infer<typeof draft>, fee: Fee, origin: string) {
+export async function prepare(h: InkHead, input: z.infer<typeof draft>, fee: Fee, origin: string, store: NativeStore) {
+  await ensureInkRoom(h, store, input.maker, input.tokenId);
   const draftNonce = toHex(crypto.getRandomValues(new Uint8Array(32)));
   const salt = BigInt(concatHex([orderNamespace(origin, draftNonce), toHex(crypto.getRandomValues(new Uint8Array(16)))])).toString();
   const intent = { ...input, start: h.now, salt, draftNonce };
@@ -90,6 +139,8 @@ export async function submit(h: InkHead, input: z.infer<typeof submission>, fee:
     await verifyOrderSignature(thinkers.chainId, order, input.signature), "This signature does not match the current Ink listing terms.");
   const status = await seaportStatus(h, id);
   requireNative(!status[1] && status[2] === 0n, "This signed order is already closed.");
+  requireNative(state.approved, "Approve this NFT to Seaport before publishing the listing.");
+  await ensureInkRoom(h, store, input.maker, input.tokenId, id);
   const signature = input.signature as Hex;
   await checkFill(h, order, signature, state.approved);
   await canonical(h);
@@ -97,7 +148,7 @@ export async function submit(h: InkHead, input: z.infer<typeof submission>, fee:
   return { orderHash: id, added };
 }
 
-export async function health(h: InkHead, row: NativeOrder) {
+export async function health(h: InkHead, row: NativeOrder, store: NativeStore, feeWallet?: string) {
   const { order, fee, priceWei } = row;
   if (Number(order.endTime) <= h.now) return "closed";
   const tokenId = order.offer[0]!.identifierOrCriteria;
@@ -108,7 +159,10 @@ export async function health(h: InkHead, row: NativeOrder) {
   if (seaport[1] || seaport[2] !== 0n || BigInt(order.counter) !== state.counter) return "closed";
   const check = checkNativeListing(order, { collection: thinkers.address, feeBps: BigInt(fee.feeBps),
     feeRecipient: fee.feeRecipient ?? zeroAddress, royalty: state.royalty, nowSeconds: h.now });
-  return check.ok && check.priceWei.toString() === priceWei && state.owner === order.offerer && state.approved ? "active" : "suspended";
+  const previousFee = feeWallet !== undefined && fee.feeBps > 0 && fee.feeRecipient?.toLowerCase() !== feeWallet;
+  const active = !previousFee && check.ok && check.priceWei.toString() === priceWei && state.owner === order.offerer && state.approved;
+  await canonical(h);
+  return store.observe(row.orderHash, active ? "active" : "suspended");
 }
 
 export async function fromStore(store: NativeStore, input: { orderHash: string; tokenId: string }) {
@@ -119,10 +173,10 @@ export async function fromStore(store: NativeStore, input: { orderHash: string; 
   return row;
 }
 
-export async function buy(h: InkHead, input: z.infer<typeof purchase>, store: NativeStore) {
+export async function buy(h: InkHead, input: z.infer<typeof purchase>, store: NativeStore, feeWallet?: string) {
   const row = await fromStore(store, input);
   requireNative(row.order.offerer !== input.account && BigInt(row.priceWei) <= BigInt(input.maxValueWei), "Check the buyer and the reviewed ETH limit.");
-  requireNative(await health(h, row) === "active", "This listing is no longer available.");
+  requireNative(await health(h, row, store, feeWallet) === "active", "This listing is no longer available.");
   const [, balance] = await Promise.all([ordinaryWallet(h, input.account),
     h.client.getBalance({ address: input.account, blockNumber: h.block })]);
   requireNative(balance > BigInt(row.priceWei), "The buyer needs ETH for the price and Ink gas.");
@@ -144,7 +198,8 @@ export async function buy(h: InkHead, input: z.infer<typeof purchase>, store: Na
 }
 export async function cancel(h: InkHead, input: z.infer<typeof cancellation>, store: NativeStore) {
   const row = await fromStore(store, input);
-  return { transaction: await reviewCancel(h, row.order, input.account), orderHash: row.orderHash, listing: row };
+  const { signature: _signature, ...listing } = row;
+  return { transaction: await reviewCancel(h, row.order, input.account), orderHash: row.orderHash, listing };
 }
 function recoveredOrder(input: z.infer<typeof cancellation>, order: OrderComponentsJson) {
   requireNative(orderHash(order) === input.orderHash && order.offer[0]?.identifierOrCriteria === input.tokenId,

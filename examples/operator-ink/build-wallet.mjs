@@ -16,6 +16,10 @@ export async function buildWallet(outfile) {
   return buildBrowserScript('./wallet.ts', outfile, 'esm');
 }
 
+export function buildWalletCodec(outfile) {
+  return buildBrowserScript('../../apps/api/src/wallet-codec.ts', outfile, 'esm');
+}
+
 export async function buildSetup(outfile) {
   return buildBrowserScript('../operator-setup/browser.js', outfile, 'iife');
 }
@@ -112,7 +116,7 @@ async function fillAssets(output) {
     copyFile(file('../cloudflare-marketplace/_headers'), output + '/_headers'),
     ...[...marketplaceAssets].map(asset => copyFile(file('../../apps/api/public/' + asset), output + '/' + asset)),
   ]);
-  await Promise.all([buildWallet(output + '/ink-native.js'), buildSetup(output + '/operator-setup.js')]);
+  await Promise.all([buildWallet(output + '/ink-native.js'), buildSetup(output + '/operator-setup.js'), buildWalletCodec(output + '/wallet-codec-bundle.js')]);
   await buildWorkerDesigns(output);
 }
 
@@ -162,7 +166,8 @@ async function runWrangler(args) {
 
 if (process.argv[1] === file('./build-wallet.mjs')) {
   const args = process.argv.slice(2);
-  if (args.length) await runWrangler(args);
+  if (args[0] === '--market-wallet') await buildWalletCodec(file('../../apps/api/public/wallet-codec-bundle.js'));
+  else if (args.length) await runWrangler(args);
   else if (process.platform !== 'win32') await stageWorkerAssets();
   else if (process.env.MARKETPLACE_ASSETS_STAGED !== '1') {
     throw new Error('On Windows, run Wrangler through npm run dev or npm run deploy in the template.');
