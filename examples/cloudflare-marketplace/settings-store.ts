@@ -17,6 +17,7 @@ import { olderDeployment, STATUS_TTL_MS, statusRevision, statusSlot, statusTtl, 
 export class OperatorSettingsStorage extends DurableObject<OperatorBindings> {
   private readonly sql: SqlStorage;
   private mutations: Promise<unknown> = Promise.resolve();
+  private deploymentCache?: { changes: number; stored: StoredSettingsRecord | null; placement: Placement | null };
 
   constructor(ctx: DurableObjectState, env: OperatorBindings) {
     super(ctx, env);
@@ -57,8 +58,15 @@ export class OperatorSettingsStorage extends DurableObject<OperatorBindings> {
   }
 
   readDeployment(): { stored: StoredSettingsRecord | null; placement: Placement | null } {
-    const saved = this.sql.exec<{ value: string }>("SELECT value FROM object_placement WHERE singleton = 1").toArray()[0];
-    return { stored: this.read(), placement: saved ? JSON.parse(saved.value) as Placement : null };
+    // Every Worker request still validates its current settings. The connection counter
+    // changes synchronously on a claim or placement write and reads no table rows.
+    const changes = this.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
+    if (this.deploymentCache?.changes !== changes) {
+      const row = this.sql.exec<{ value: string }>("SELECT value FROM object_placement WHERE singleton = 1").toArray()[0];
+      this.deploymentCache = { changes, stored: this.read(), placement: row ? JSON.parse(row.value) as Placement : null };
+    }
+    const { stored, placement } = this.deploymentCache;
+    return { stored, placement };
   }
 
   readPlacementCandidate() {

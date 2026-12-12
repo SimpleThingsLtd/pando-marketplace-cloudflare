@@ -53,6 +53,8 @@ export type Env = DeploymentBindings & {
   IPFS_GATEWAYS: string;
   MEDIA_EPOCH: string;
   operatorMarket?: OperatorMarket;
+  /** Filled only by the template's internal GET response cache while rendering an eligible view. */
+  browseDeadline?: (until: number | null) => void;
   /** Operator-only settings check after the signed-order replay lookup. */
   checkNewOrder?: (salt: string, refuse: (message: string) => never) => Promise<void>;
   mediaUserAgent?: string;

@@ -10,10 +10,10 @@
   "format": 3,
   "name": "pando-marketplace-cloudflare",
   "host": "cloudflare",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "repository": "https://github.com/SimpleThingsLtd/pando-marketplace-cloudflare",
-  "security": true,
-  "changelog": "This update is for Cloudflare operators running a marketplace on Ethereum, Sepolia or Ink. Your site receives the changes when you deploy the update.\n\nThe wallet review checks the order, network, spender and amounts for the selected action. A price or quantity edit requires a fresh review. A bulk listing checks each selected NFT, payout and seven-day expiry before signing. On Ethereum, a new WETH approval requests the bid total and Sell now asks for an approval for one NFT when needed. The marketplace checks for outstanding orders, keeps suspended orders hidden, asks the seller to review a replacement offer, and verifies NFT delivery from a purchase receipt. Buyers can scroll through item prices and fees in the mobile cart with the spending limit and confirmation still in view.\n\n### Before you upgrade\n\n- Review the changed build files and their imports as described in the [update guide](docs/marketplace-updates.md). The new manifest records those files for future updates.\n- For mainnet trading with fees or royalties, configure your own HTTPS Ethereum RPC. Set a strong `MARKET_ADMIN_TOKEN` in your dashboard if your current token fails the new check. The setup page explains how to generate one locally.\n- If you buy optional collection data, set `PANDO_DATA_PAYMENT_POLICY` to the provider origin, payment network, USDC recipient and maximum amount you independently confirmed. Recovery of a payment already settled remains available.\n- For a custom domain, check the HTTPS redirect, HSTS and DNS settings in the [operator guide](docs/marketplace-operator.md#secure-your-custom-domain). The Worker update also adds a separate budget for image requests.\n\nExisting order signatures keep their on-chain terms. If an earlier listing should end, its maker must cancel it on-chain or wait for expiry.",
+  "security": false,
+  "changelog": "Cloudflare operators with Ethereum or Sepolia collections should upgrade, particularly if they enabled OpenSea or have quiet periods. Existing installations need to apply and deploy the update. No new secret, setting or manual migration is required. On first use, each existing book adds a column and indexes locally. Allow for one-time database work and check usage on large collections.\n\n- Setup can still read each selected collection once. After that, viewing a collection keeps its regular market checks running for up to two minutes. Further visits renew interest. An eligible open WebSocket also keeps the book active. Orders still expire and OpenSea data still needs cleanup while nobody is browsing.\n- Common anonymous listing and collection requests share responses. Changes to settings or the book invalidate the copy. Wallet actions and checkout keep their own checks. A slow shared render can return a 503 with a retry hint to waiting visitors.\n- A successful OpenSea refresh keeps unchanged listings in place. Renewing a collection offer updates its quote deadline without rebuilding unrelated indexes. Large picture cleanups use bounded batches and delay retries when storage fails.\n\nA busy tab or crawler can keep polling active. This release adds no dollar cap. Review [running costs and spending limits](https://github.com/SimpleThingsLtd/pando-marketplace-cloudflare/blob/v0.1.5/docs/marketplace-operator.md#running-costs) before enabling traffic. The fee wallet, signed orders and venue terms are unchanged.",
   "files": {
     ".dev.vars.example": {
       "layer": "engine",
@@ -48,7 +48,7 @@
     "CHANGELOG.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "726c78c9d9ab430599b4ee1fb6f81fe2ffaa53db1cbdf0d374645212107e34a3"
+      "sha256": "3028b54587ad9a8c7b324e0967df021298b35796623f82ce13da79f1d5f87dbb"
     },
     "LICENSE": {
       "layer": "engine",
@@ -63,7 +63,7 @@
     "README.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "9cb0f7911ae1f78d87124a84b84e2948a2007d92a4f50d104d8cc233e4beac8d"
+      "sha256": "6bb0ada4d35dc6c4d8e51ac9e40b1393725d8e9f889c3b57fe9aefe75bacbf66"
     },
     "apps/api/package.json": {
       "layer": "engine",
@@ -78,7 +78,7 @@
     "apps/api/public/app.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "b43f55b1d2b7ff76a6d862f70f8a7ede4f806aab68ae0482d26e42adabe8a09b"
+      "sha256": "9212fdcf939531ccccb1ca58e581011e2801dfef7c1424c41c48090c8bf53725"
     },
     "apps/api/public/bulk-listings.js": {
       "layer": "engine",
@@ -188,7 +188,7 @@
     "apps/api/public/render.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "974743db278aa67532f424e66a983555516f125f0a261db677a86d136f533cc6"
+      "sha256": "4e4d84568db47de8216aaf4857af5d31ce610caf6d285d40a84b7aeb7c3eb281"
     },
     "apps/api/public/search.js": {
       "layer": "engine",
@@ -223,7 +223,7 @@
     "apps/api/public/venue-pages.js": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "036ea1f5942e48a54cd77b9cca8abfbdfdd0315656a69c5fd9f49fc2d316684b"
+      "sha256": "7d2b620a8519e9e3a8777ebb99053ba5c00fb5cca548740f228aac3418a6c795"
     },
     "apps/api/public/venues/opensea-mark-black.svg": {
       "layer": "engine",
@@ -273,7 +273,7 @@
     "apps/api/src/book.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "3d12aa3d73b344dc33cfaf5ea00fd99d5d2319d716750e1d3824b959c24476f2"
+      "sha256": "f87fc86d708505e4ea20c4b547cbeb617fca5bb880968b7cb84678404fa967f4"
     },
     "apps/api/src/bounded-request.ts": {
       "layer": "engine",
@@ -313,7 +313,7 @@
     "apps/api/src/env.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "3d2d79726d31c70459f3973116f65b5f42b0cf4ba0ca05d138d4b7e043a4d27c"
+      "sha256": "091775dafa4beb8e8300d5c2e77f3a97489771f8494a5f5b90654496e26c23c5"
     },
     "apps/api/src/ether-logs.ts": {
       "layer": "engine",
@@ -323,7 +323,7 @@
     "apps/api/src/http.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "3fa35620572ef4bbad897aa305dc8ebc825fa82d7774eff9602f2e1bdd1f83e3"
+      "sha256": "410fab865baa858fe1a232c8fdc891613b81a441ceb7bdf7b1666b1bbc13435d"
     },
     "apps/api/src/hub-offers.ts": {
       "layer": "engine",
@@ -343,7 +343,7 @@
     "apps/api/src/marketplace-scheduled.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "90ef8e8c7facd97de3bf0ab87cc5e45227ad8908d8db7b05927dbc34c96f5d76"
+      "sha256": "25c3c32a5b5ef33eab389c636cd73d1d7302accada30c651feb85e2a82de5989"
     },
     "apps/api/src/marketplace.ts": {
       "layer": "engine",
@@ -438,7 +438,7 @@
     "apps/api/src/registry.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "8b4d4da99bfa8d98701bb6d04fcb32916d810e220a659df497807857c2691365"
+      "sha256": "1fb12a83d721aafac845be03549ba8bb250031dcf6886b849f5c10ca3daeb087"
     },
     "apps/api/src/royalties.ts": {
       "layer": "engine",
@@ -638,7 +638,7 @@
     "docs/marketplace-operator.md": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "dfd47ae78c22e80da0c7d0c25be0c65d8dbe9bf327dc9107db4ce9cf902a0044"
+      "sha256": "3d22b4b926b21d76ec3607980c3c3955a2da441f6bf6623318126e6fc3c58c86"
     },
     "docs/marketplace-updates.md": {
       "layer": "engine",
@@ -655,6 +655,16 @@
       "mode": "100644",
       "sha256": "d474fe3cdbd41904b8bd509589848544da59d107010b0412a8052a6f5d300bfd"
     },
+    "examples/cloudflare-marketplace/batch-reads.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "70175c94851276748dcd6987b4a7b506d35475549a8f2559692de2c5b74e1dde"
+    },
+    "examples/cloudflare-marketplace/browse-cache.ts": {
+      "layer": "engine",
+      "mode": "100644",
+      "sha256": "2f1510011367f25b1ec1ed6c5b0bd2883112dd01ba358c264c180e2de5ace360"
+    },
     "examples/cloudflare-marketplace/config.ts": {
       "layer": "engine",
       "mode": "100644",
@@ -668,7 +678,7 @@
     "examples/cloudflare-marketplace/objects.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "f46329a819bee6c96abc4fe38c4cf336c09d8ced0f9f2d70144386cfaf5bb297"
+      "sha256": "6770fa6224fea779b21b16a24016ca8c1184efaa2c31aa0b9fa6aea5d169f369"
     },
     "examples/cloudflare-marketplace/placement.ts": {
       "layer": "engine",
@@ -683,7 +693,7 @@
     "examples/cloudflare-marketplace/settings-store.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "c22b8870b4f63b5f7a59e4c031664ce1e028dd8173f6d502ab62301fead77a62"
+      "sha256": "3e00ffbd94f7492de404c6259d17f26748fe1bb5601521ff83281f1b7a1b5633"
     },
     "examples/cloudflare-marketplace/setup.ts": {
       "layer": "engine",
@@ -693,17 +703,17 @@
     "examples/cloudflare-marketplace/site-placement.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "b22d9f046f6cd8199e76e044bdf20e92a33ad1eba8542abb11aea29f4d76a82c"
+      "sha256": "e477fd3ecd52674679bbdb61480d92041cdcedd08faa05af79908f4ac536bfe1"
     },
     "examples/cloudflare-marketplace/startup.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "b759c843e2b25589f8d952484fbd1a4090b138b2998f4d443365fc60a44d3ca8"
+      "sha256": "8bc80d378072a0f57052bc7fc3d37126d360b8f273898bdf20518df87809b110"
     },
     "examples/cloudflare-marketplace/worker.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "4a66ed028fc97f7f1585c9caebb1d2c224fb54dfe367bd7031b7722d2651aea2"
+      "sha256": "14c555402770c34b7933742c621f774c7ab36b573f8f16c6a21e34f54a7cd670"
     },
     "examples/operator-data/collections.ts": {
       "layer": "engine",
@@ -873,7 +883,7 @@
     "examples/operator-setup/version.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "987454229d65c88e93397f65e78156add94113792e160f75f9309f605e6cff49"
+      "sha256": "971b1e632978daaa86315a12943389862a31878c610a2cd7da0a97a87d9d4393"
     },
     "operator-settings.example": {
       "layer": "engine",
@@ -928,7 +938,7 @@
     "packages/shared/src/schema.ts": {
       "layer": "engine",
       "mode": "100644",
-      "sha256": "709ca6f7e1f9f728ffc49a2b0b7f5726b61445966709185acc2d72a1f79df7ca"
+      "sha256": "b5f8b5e2d738fab922a0a6c57a752d0562786ac8397e7d44bbb0587695abe964"
     },
     "packages/shared/src/seaport-abi.ts": {
       "layer": "engine",

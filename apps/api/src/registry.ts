@@ -40,6 +40,12 @@ type Row = { data: string };
 export class Registry extends DurableObject<Env> {
   private readonly sql: SqlStorage;
 
+  private readonly incarnation = crypto.randomUUID();
+
+  browseRevision(): string {
+    return this.incarnation + "/" + this.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
+  }
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;

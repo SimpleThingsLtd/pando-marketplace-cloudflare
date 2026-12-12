@@ -1,3 +1,5 @@
+import { browseResponse, cacheableBrowseRequest } from "./browse-cache.ts";
+import { withholdsOpenSea } from "../../apps/api/src/opensea-sharing.ts";
 import { secureTransport } from "../../apps/api/src/transport.ts";
 import { attemptKey } from "../../apps/api/src/attempt-key.ts";
 import { nativeBase } from "../operator-ink/native.ts";
@@ -25,7 +27,7 @@ import type { NativeStore } from "../operator-ink/native-orders.ts";
 import { textVariables } from "../operator-setup/variables.ts";
 import { storedOrderBinding } from "../operator-setup/store.ts";
 import { statusRevision } from "../operator-setup/status-cache.ts";
-import { marketplaceWasStarted, marketWasPlaced, queueMarketplaceStartup } from "./startup.ts";
+import { marketplaceWasStarted, marketWasPlaced, queueMarketplaceStartup, viewedCollection } from "./startup.ts";
 import { bindingsNearVisitor, locationHintFor, measureCandidate, readPlacement, type Measure } from "./placement.ts";
 import { ensureSitePlacement, readSite, siteDeployment } from "./site-placement.ts";
 import type { OperatorMarket } from "../../apps/api/src/env.ts";
@@ -110,7 +112,7 @@ const handlers = {
     let current: Awaited<ReturnType<typeof readSite>>;
     let deployment: ReturnType<typeof siteDeployment>;
     try {
-      current = await readSite(raw);
+      current = await readSite(raw, false, cacheableBrowseRequest(request, url) ? ctx : undefined);
       deployment = siteDeployment(raw, current);
     }
     catch (error) {
@@ -325,9 +327,13 @@ const handlers = {
     if (orderSite && (admission === "single" || admission === "bulk")) {
       env.BOOK = guardBooks(env.BOOK, async (input, extra) => admitted(await orderSite.admitEthereum(deployment.orderBinding, input, extra)));
     }
-    const response = await publish(await app.fetch(request, env, ctx));
-    if (isHtmlView(request, response) && env.MEDIA && env.CF_VERSION?.id && current.placement) {
-      queueMarketplaceStartup(env, deployment.revision, current.placement.settings, ctx);
+    const view = request.method === "GET" ? await viewedCollection(path, env) : undefined;
+    const response = await publish(await browseResponse(request, env, deployment.revision, view, ctx, scoped => app.fetch(request, scoped, ctx)));
+    // A public read with OpenSea withheld cannot renew polling on the operator's private key.
+    const eligible = !path.startsWith("/v1/") || !withholdsOpenSea(env, request);
+    const viewing = eligible && (response.ok || response.status === 101) ? view : undefined;
+    if ((isHtmlView(request, response) || viewing) && env.MEDIA && env.CF_VERSION?.id && current.placement) {
+      queueMarketplaceStartup(env, deployment.revision, current.placement.settings, ctx, viewing?.address);
     }
     return response;
   },

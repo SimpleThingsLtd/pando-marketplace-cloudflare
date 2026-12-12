@@ -2,6 +2,8 @@
 
 This template runs an NFT marketplace on your domain. Buyers and sellers confirm transactions in their own wallets. Your account hosts the catalogue, order books, wallet pages and cart. You receive any fee you set on eligible native orders. With one Ethereum collection, visitors land on its overview and can open **All items** or **For sale**. Several Ethereum collections share a searchable directory. For THINKERS_ on Ink, follow the [Ink setup guide](docs/marketplace-operator-ink.md).
 
+**Before you deploy**, read [running costs and spending limits](docs/marketplace-operator.md#running-costs). The hosted builder is paused. You can configure your own copy using the manual settings below and your own Cloudflare account.
+
 ## Set up your site
 
 [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FSimpleThingsLtd%2Fpando-marketplace-cloudflare)
@@ -23,7 +25,7 @@ On the same domain, open **DNS → Settings → DNSSEC → Enable DNSSEC**. Clou
 
 From the standalone repository root, install Node 22.18 or later in the 22.x series and run `npm ci`. Copy `operator-settings.example` to `.dev.vars`, which Git ignores. Set `MARKET_ADMIN_TOKEN` to a fresh local token and fill in the optional secrets for the venues you selected.
 
-Run `npm run dev` and open `http://127.0.0.1:8787/setup`. The builder can open setup on this loopback address. Storing settings starts the first read; allow the book’s background alarm about half a minute to read inventory. The template has no scheduled trigger: each book keeps its own alarm, and a page view restarts it.
+Run `npm run dev` and open `http://127.0.0.1:8787/setup`. The builder can open setup on this loopback address. Storing settings starts the first read; allow the book’s background alarm about half a minute to read inventory. The template ships without a Cron Trigger. Each book schedules its own expiry and cleanup. Opening a collection renews its regular market checks for up to two minutes. An eligible live connection keeps it active.
 
 Run `npm run deploy -- --dry-run` to bundle the Worker and count its assets locally. The export ships a design check and has no application test suite. On Windows, restart local Wrangler after changing assets so it reads the new build.
 

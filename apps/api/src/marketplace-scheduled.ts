@@ -21,13 +21,14 @@ export async function configureBooks(env: Env, data: CollectionRecord[]) {
  * after ten minutes while it fails. A visitor's request may call it: the registry gives out
  * each try in one call.
  */
-export async function seedOperatorDescriptions(env: Env, now: number) {
+export async function seedOperatorDescriptions(env: Env, now: number, collection?: string) {
   const registry = registryFor(env);
   const retryMs = 10 * 60_000;
   const failed: Record<string, string> = {};
   let attempted = false;
   for (const pin of env.operatorMarket?.pins ?? []) {
     // A collection with no OpenSea slug, or on a chain OpenSea does not serve (Sepolia), has nothing to read there.
+    if (collection && pin.address !== collection) continue;
     if (!pin.openseaSlug || !chainHasVenue(pin.chainId, "opensea")) continue;
     const key = collectionKey({ chainId: pin.chainId, collection: pin.address });
     const note = `operator:description:${key}`;

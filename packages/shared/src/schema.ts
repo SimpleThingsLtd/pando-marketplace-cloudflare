@@ -188,6 +188,7 @@ export const BookMessage = z.discriminatedUnion("type", [
     sentAt: z.number().int(),
     events: z.array(HubEvent),
     healthOrderIds: z.array(z.string()).optional(),
+    listingWindowChanged: z.boolean().optional(),
     depth: Depth,
   }),
 ]);

@@ -1,6 +1,8 @@
 import { nftxListingTerms } from "./nftx-venue.js";
 export { floorInventoryCount, nftxV4VenueUrl } from "./nftx-venue.js";
 
+export const SELL_SOURCE_MAX_AGE_MS = 90_000;
+
 // An explicit visitor read extends one venue on the collection page. Each feed
 // has its own cursor and an in-flight reply belongs only to its original prefix.
 export class VenuePages {

@@ -154,7 +154,7 @@ export class OperatorBook extends CollectionBook {
   }
 
   override async alarm() {
-    try { await this[runWithSettings](async () => { await this.onSiteChain(); return super.alarm(); }); }
+    try { await this[runWithSettings](() => super.alarm()); }
     catch (error) {
       if (error instanceof WrongChainRpc) {
         // Nothing is read through it. Asked again in five minutes, in case the endpoint is put right.
@@ -206,11 +206,9 @@ export class OperatorRegistry extends Registry {
   private async seed(env: BookEnv) {
     for (const pin of env.operatorMarket.pins) {
       const ident = { chainId: pin.chainId, collection: pin.address };
-      const record = await super.get(collectionKey(ident)) ?? await super.upsert({ ...pin, slug: pin.openseaSlug! });
-      if (record.status === "verified") {
-        this.ctx.waitUntil(bookFor(env, ident).startFirstSync(syncConfigOf(record), env.operatorMarket.registryName)
-          .catch(() => { /* An active book can still be on the previous deployment. */ }));
-      }
+      if (await super.get(collectionKey(ident))) continue;
+      const record = await super.upsert({ ...pin, slug: pin.openseaSlug! });
+      if (record.status === "verified") this.ctx.waitUntil(bookFor(env, ident).startFirstSync(syncConfigOf(record), env.operatorMarket.registryName).catch(() => undefined));
     }
   }
 
@@ -239,7 +237,7 @@ function wrap<Shape>(operator: { prototype: Shape }, base: { prototype: Shape },
 }
 
 wrap<CollectionBook>(OperatorBook, CollectionBook, [
-  "activity", "recentActivity", "floorHistory", "catalogue", "findToken", "apply", "sync", "firstReadState",
+  "watchMarket", "activity", "recentActivity", "floorHistory", "catalogue", "findToken", "apply", "sync", "firstReadState",
   "liquidity", "poolTokenPage", "page", "traitIndex", "offerTraits", "traitSet", "putTokenSet", "tokenSet", "setsContaining",
   "items", "poolCurves", "poolCurveResource", "reserveOffersResync", "reserveFullResync", "releaseOffersResync",
   "absorb", "basketComparison", "prepareRowImages", "prepareDisplayImage", "ensureImage", "ensureLogo", "mediaMisses", "depth", "hubOffers",

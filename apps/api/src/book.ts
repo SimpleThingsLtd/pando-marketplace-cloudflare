@@ -18,7 +18,7 @@ import {
 } from "@hub/shared";
 import type { BookSummary, PricePoint, ReportAnswer, SyncConfig } from "./collections.ts";
 import { collectionKey, type Env, feeBps, nftxFeeBps, publicMessage, registryFor, venueEnabled, withAbort } from "./env.ts";
-import { earliest } from "./http.ts";
+import { depthUntil, earliest } from "./http.ts";
 import { inventoryStatus, inventoryValidUntil } from "../public/venue-pages.js";
 import { sellReadState } from "../public/render.js";
 import { hubListingAmounts, hubListingSplit } from "./royalties.ts";
@@ -166,6 +166,8 @@ export const FULL_RESYNC_MIN_INTERVAL_MS = 60_000;
 const STATS_EVERY_MS = 30 * 60_000;
 
 export interface AbsorbOptions {
+  /** Ignore a poll overtaken by an operator removal or a streamed order. */
+  openSeaEpoch?: number;
   /** Advance `syncAt` (true for the minute poll `sync()`, false for external/listener resyncs). */
   advanceSyncAt?: boolean;
   /** Offers-only resync: skips pool-quote commits, Hub health pass, and afterSync; reports only if shown prices changed. */
@@ -173,6 +175,15 @@ export interface AbsorbOptions {
   /** Preserve still-fresh OpenSea offers on a failed offers read instead of wiping them. */
   preserveOffersOnError?: boolean;
 }
+/** A poll confirms stable rows through one scope timestamp; update only material order changes. */
+const POLL_UPDATE = `ON CONFLICT(id) DO UPDATE SET
+  (source, side, token_id, price_wei, fee_wei, taker_wei, taker_sort, currency, maker, expires_at, source_ts, book_ts, payload, poll_member) =
+  (excluded.source, excluded.side, excluded.token_id, excluded.price_wei, excluded.fee_wei, excluded.taker_wei, excluded.taker_sort,
+   excluded.currency, excluded.maker, excluded.expires_at, excluded.source_ts, excluded.book_ts, excluded.payload, 1)
+  WHERE (source, side, token_id, price_wei, fee_wei, taker_wei, currency, maker, expires_at, payload, poll_member) IS NOT
+  (excluded.source, excluded.side, excluded.token_id, excluded.price_wei, excluded.fee_wei, excluded.taker_wei,
+   excluded.currency, excluded.maker, excluded.expires_at, excluded.payload, 1)`;
+
 /** How often the heavy sources are read. See sync.ts. */
 const SLOW_EVERY_MS = 5 * 60_000;
 /** An image that cannot exist is not looked for again for a day. One that merely failed, for twenty minutes. */
@@ -326,6 +337,21 @@ type Row = {
  */
 export class CollectionBook extends DurableObject<Env> {
   protected readonly sql: SqlStorage;
+  private readonly operatorBook: boolean;
+  private openSeaMutation = 0;
+  private readonly incarnation = crypto.randomUUID();
+  private browseClock?: { changes: number; until: number };
+  private readonly listingViews = new Map<string, { revision: string; until: number; list: BookItemList }>();
+  private readonly depthViews = new Map<string, { revision: string; until: number; depth: Depth }>();
+
+  /** Per-object validator. total_changes() reads the SQLite connection counter, without scanning a table. */
+  browseRevision(): string {
+    const changes = this.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
+    if (this.browseClock?.changes !== changes || this.browseClock.until <= Date.now()) {
+      this.browseClock = { changes, until: this.nextOrderExpiry() ?? Infinity };
+    }
+    return this.incarnation + "/" + changes + "/" + this.browseClock.until;
+  }
   /** Image fetches under way, so two requests for one token share one fetch. */
   private readonly fetching = new Map<string, Promise<MediaState>>();
   // Encode one original at a time so a page of cold images cannot exhaust the book's memory.
@@ -337,6 +363,7 @@ export class CollectionBook extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env, operator = false) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    this.operatorBook = operator || Boolean(env.operatorMarket);
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS orders (
         id         TEXT PRIMARY KEY,
@@ -401,7 +428,20 @@ export class CollectionBook extends DurableObject<Env> {
     initHistory(this.sql);
     initOrderHealth(this.sql);
     this.initOpenSeaRetention();
-    if (operator || env.operatorMarket) this.sql.exec("CREATE INDEX IF NOT EXISTS suspended_by_side_expiry ON suspended_orders(side, expires_at)");
+    if (this.operatorBook) {
+      // NULL identifies rows from before the template recorded membership. Old polling adapters
+      // used source_ts=0. New stream writes explicitly set membership to zero, even without a timestamp.
+      if (!this.sql.exec<{ name: string }>("PRAGMA table_info(orders)").toArray().some(row => row.name === "poll_member")) {
+        this.sql.exec("ALTER TABLE orders ADD COLUMN poll_member INTEGER");
+      }
+      this.sql.exec(`
+        CREATE INDEX IF NOT EXISTS suspended_by_side_expiry ON suspended_orders(side, expires_at);
+        CREATE INDEX IF NOT EXISTS opensea_meta_confirmation ON token_meta(confirmed_at) WHERE note='opensea';
+        CREATE INDEX IF NOT EXISTS opensea_media_confirmation ON media(confirmed_at) WHERE source='opensea';
+        CREATE INDEX IF NOT EXISTS unclassified_media ON media(token_id) WHERE state='ok' AND source IS NULL;
+        CREATE INDEX IF NOT EXISTS opensea_floor_time ON floor_history(ts) WHERE floor_source='opensea' OR offer_source='opensea';
+      `);
+    }
     // Limit Break's Payment Processor v2 was exploited on 24 September 2026
     // (packages/shared/src/compromised.ts). Every order signed through it, and
     // every single-token offer (which settled only through it), leaves the book.
@@ -471,12 +511,25 @@ export class CollectionBook extends DurableObject<Env> {
   }
 
   /** The keys of every stored copy of one token's picture: the original and every resized copy. */
-  private imageKeys(tokenId: string): string[] {
-    // The sync configuration names the collection even in a book no page has read yet.
-    const { chainId, collection } = this.syncConfig() ?? this.ident();
+  private imageKeys(tokenId: string, { chainId, collection }: BookIdent = this.syncConfig() ?? this.ident()): string[] {
     if (tokenId === LOGO) return [logoKey(chainId, collection, "orig"), logoKey(chainId, collection, "thumb")];
     return [tokenImageKey(chainId, collection, tokenId, "orig"), tokenImageKey(chainId, collection, tokenId, "thumb"),
       ...(hasRowThumbnails(chainId, collection) ? rowKeys({ chainId, collection }, tokenId) : [])];
+  }
+
+  /** R2 accepts at most 1,000 keys per delete. Keep provenance until every batch succeeds. */
+  private async deletePictureCopies(bucket: R2Bucket, pictures: string[]): Promise<void> {
+    const ident = this.syncConfig() ?? this.ident();
+    let keys: string[] = [];
+    for (const id of pictures) {
+      const copies = this.imageKeys(id, ident);
+      if (keys.length + copies.length > 1_000) {
+        await bucket.delete(keys);
+        keys = [];
+      }
+      keys.push(...copies);
+    }
+    if (keys.length) await bucket.delete(keys);
   }
 
   /**
@@ -489,7 +542,7 @@ export class CollectionBook extends DurableObject<Env> {
     const args = tokenIds === null ? [] : [JSON.stringify(tokenIds)];
     const pictures = this.sql.exec<{ token_id: string }>(
       `SELECT token_id FROM media WHERE source = 'opensea' AND ${inList("token_id")}`, ...args).toArray().map(row => row.token_id);
-    if (pictures.length && bucket) await bucket.delete(pictures.flatMap(id => this.imageKeys(id)));
+    if (pictures.length && bucket) await this.deletePictureCopies(bucket, pictures);
     const removed = this.ctx.storage.transactionSync(() => {
       const orders = this.sql.exec(`DELETE FROM orders WHERE source = 'opensea' AND ${inList("token_id")}`, ...args).rowsWritten;
       const copied = this.sql.exec<{ token_id: string }>(
@@ -500,7 +553,7 @@ export class CollectionBook extends DurableObject<Env> {
         // Read again from the chain, or from OpenSea while it confirms the item, at the next trait read.
         this.sql.exec("INSERT OR IGNORE INTO catalogue_metadata SELECT ?, 0 WHERE EXISTS (SELECT 1 FROM catalogue WHERE id = ?)", id, id);
       }
-      for (const id of pictures) this.sql.exec("DELETE FROM media WHERE token_id = ?", id);
+      for (const id of pictures) this.sql.exec("DELETE FROM media WHERE token_id = ? AND source = 'opensea'", id);
       // A trait counted only on copied tokens leaves no name behind in the facet counts.
       this.sql.exec("DELETE FROM catalogue_facets WHERE n <= 0");
       return { orders, namesAndTraits: copied.length, pictures: pictures.length };
@@ -526,13 +579,26 @@ export class CollectionBook extends DurableObject<Env> {
    * the bucket passed in, and the alarm is set again while anything is left (objects.ts).
    */
   protected async retainWithoutSettings(bucket: R2Bucket): Promise<void> {
-    await this.retainOpenSea(Date.now(), bucket).catch((error) => console.error("OpenSea retention:", publicMessage(error)));
+    await this.tryRetention(bucket);
     const due = this.openSeaPurgeAt();
     if (due !== null) await this.ctx.storage.setAlarm(Math.max(due, Date.now() + 1000));
   }
 
+  /** An overdue copy must not turn an R2 outage into an alarm every second. */
+  private async tryRetention(bucket?: R2Bucket): Promise<void> {
+    const now = Date.now();
+    if (this.operatorBook && Number(this.meta("purgeRetryAt")) > now) return;
+    try {
+      await this.retainOpenSea(now, bucket);
+    } catch (error) {
+      console.error("OpenSea retention:", publicMessage(error));
+      if (this.operatorBook) this.setMeta("purgeRetryAt", String(Date.now() + 60_000));
+    }
+  }
+
   /** Purges everything OpenSea-derived for one item, now, and logs it. */
   async purgeOpenSeaItem(tokenId: string, reason: PurgeReason): Promise<Record<string, number>> {
+    this.openSeaMutation++;
     const removed = await this.purgeOpenSeaData([tokenId]);
     this.logPurge({ scope: "item", tokenId, reason, removed });
     return removed;
@@ -545,6 +611,7 @@ export class CollectionBook extends DurableObject<Env> {
    * collection again until a read of it succeeds.
    */
   async purgeOpenSeaCollection(reason: PurgeReason, gone = reason === "gone" || reason === "disabled"): Promise<Record<string, number>> {
+    this.openSeaMutation++;
     const removed = await this.purgeOpenSeaData(null);
     removed.floorHistoryPoints = this.clearOpenSeaFloorHistory(Number.MAX_SAFE_INTEGER);
     if (gone) this.setMeta("openSeaGone", reason);
@@ -568,29 +635,35 @@ export class CollectionBook extends DurableObject<Env> {
     await this.backfillPictureSources(bucket);
     if (this.retentionFrom() > cutoff) return;
     const expiredTokens = (sql: string) => this.sql.exec<{ token_id: string }>(sql, cutoff).toArray().map(row => row.token_id);
-    const orders = this.sql.exec("DELETE FROM orders WHERE source = 'opensea' AND book_ts < ?", cutoff).rowsWritten;
+    // A confirmed poll covers exactly its current members. Stream-only and legacy rows
+    // retain their own last-seen time. A failed poll never advances the shared confirmation.
+    const orders = this.operatorBook
+      ? this.sql.exec(`DELETE FROM orders WHERE source='opensea' AND book_ts < ? AND
+          (poll_member IS NOT 1 OR (side='ask' AND ? < ?) OR (side='bid' AND ? < ?))`,
+          cutoff, this.windowConfirmation("ask"), cutoff, this.windowConfirmation("bid"), cutoff).rowsWritten
+      : this.sql.exec("DELETE FROM orders WHERE source = 'opensea' AND book_ts < ?", cutoff).rowsWritten;
     if (orders) this.announceRemoval();
-    const items = [...new Set([
-      ...expiredTokens("SELECT token_id FROM token_meta WHERE note = 'opensea' AND confirmed_at < ?"),
-      ...expiredTokens("SELECT token_id FROM media WHERE source = 'opensea' AND confirmed_at < ?"),
-    ])];
+    // Bound each alarm. Remaining expired rows keep their original deadlines and schedule another pass.
+    const limit = this.operatorBook ? " LIMIT 1000" : "";
+    const pictures = expiredTokens("SELECT token_id FROM media WHERE source = 'opensea' AND confirmed_at < ?" + limit);
+    const target = bucket ?? this.env.MEDIA;
+    if (pictures.length && target) await this.deletePictureCopies(target, pictures);
+    const copied = expiredTokens("SELECT token_id FROM token_meta WHERE note = 'opensea' AND confirmed_at < ?" + limit);
     let removed: Record<string, number> = { orders, namesAndTraits: 0, pictures: 0 };
-    if (items.length) {
+    if (copied.length || pictures.length) {
       // Only what has expired: a token's fresher OpenSea listing stays.
-      const pictures = expiredTokens("SELECT token_id FROM media WHERE source = 'opensea' AND confirmed_at < ?");
-      const target = bucket ?? this.env.MEDIA;
-      if (pictures.length && target) await target.delete(pictures.flatMap(id => this.imageKeys(id)));
-      const copied = expiredTokens("SELECT token_id FROM token_meta WHERE note = 'opensea' AND confirmed_at < ?");
+      let deletedPictures = 0;
       this.ctx.storage.transactionSync(() => {
         for (const id of copied) {
           this.sql.exec("DELETE FROM traits WHERE token_id = ?", id);
           this.sql.exec("DELETE FROM token_meta WHERE token_id = ?", id);
           this.sql.exec("INSERT OR IGNORE INTO catalogue_metadata SELECT ?, 0 WHERE EXISTS (SELECT 1 FROM catalogue WHERE id = ?)", id, id);
         }
-        for (const id of pictures) this.sql.exec("DELETE FROM media WHERE token_id = ?", id);
+        for (const id of pictures) deletedPictures += this.sql.exec(
+          "DELETE FROM media WHERE token_id = ? AND source = 'opensea' AND confirmed_at < ?", id, cutoff).rowsWritten;
         this.sql.exec("DELETE FROM catalogue_facets WHERE n <= 0");
       });
-      removed = { ...removed, namesAndTraits: copied.length, pictures: pictures.length };
+      removed = { ...removed, namesAndTraits: copied.length, pictures: deletedPictures };
     }
     removed.floorHistoryPoints = this.clearOpenSeaFloorHistory(Math.floor(cutoff / 1000));
     this.logPurge({ scope: "expired", tokenId: null, reason: "expired", removed }, now);
@@ -619,17 +692,27 @@ export class CollectionBook extends DurableObject<Env> {
   }
 
   /** When the retention pass next has something to delete, or null when the book holds nothing from OpenSea. */
+  private windowConfirmation(side: "ask" | "bid"): number {
+    return Number(this.meta("windowConfirmed:" + side) ?? 0);
+  }
+
   private openSeaPurgeAt(): number | null {
+    const orderTimes = this.operatorBook
+      ? `SELECT MIN(CASE WHEN poll_member=1 THEN MAX(book_ts, CASE WHEN side='ask' THEN ? ELSE ? END) ELSE book_ts END) AS t
+           FROM orders WHERE source='opensea'`
+      : "SELECT MIN(book_ts) AS t FROM orders WHERE source='opensea'";
     const oldest = this.sql.exec<{ t: number | null }>(
       `SELECT MIN(t) AS t FROM (
-         SELECT MIN(book_ts) AS t FROM orders WHERE source = 'opensea'
+         ${orderTimes}
          UNION ALL SELECT MIN(confirmed_at) FROM token_meta WHERE note = 'opensea'
          UNION ALL SELECT MIN(confirmed_at) FROM media WHERE source = 'opensea'
          UNION ALL SELECT MIN(ts) * 1000 FROM floor_history WHERE floor_source = 'opensea' OR offer_source = 'opensea')`,
+      ...(this.operatorBook ? [this.windowConfirmation("ask"), this.windowConfirmation("bid")] : []),
     ).one().t;
     const unknown = this.sql.exec("SELECT 1 FROM media WHERE state = 'ok' AND source IS NULL LIMIT 1").toArray().length > 0;
     if (oldest === null) return unknown ? Date.now() + 60_000 : null;
-    return Math.max(oldest, this.retentionFrom()) + OPENSEA_RETENTION_MS + 1000;
+    const due = Math.max(oldest, this.retentionFrom()) + OPENSEA_RETENTION_MS + 1000;
+    return this.operatorBook && due <= Date.now() ? Math.max(due, Number(this.meta("purgeRetryAt"))) : due;
   }
 
   /**
@@ -1065,6 +1148,11 @@ export class CollectionBook extends DurableObject<Env> {
     let admittedListing = false;
     let applied = 0;
     let seq = 0;
+    const poll = this.operatorBook && input.replace?.source === "opensea" &&
+      ((input.replace.side === "ask" && extra.openSeaListingsRead) ||
+       (input.replace.side === "bid" && input.replace.collectionOnly && extra.sellRead?.status === "ok"));
+    let droppedFromWindow = false;
+    if (this.operatorBook && !poll && input.events.some(openSeaEvent)) this.openSeaMutation++;
 
     this.ctx.storage.transactionSync(() => {
       this.rememberIdent(input);
@@ -1082,7 +1170,18 @@ export class CollectionBook extends DurableObject<Env> {
       // NFTX asks and sell estimates (commitPoolQuotes, with their stored quotes) and Hub orders (admission
       // through publishHubOrder below, and the one rule in order-health.ts for leaving). Neither is replaced
       // by source, written over by id, or removed by id.
-      if (input.replace && input.replace.source !== "nftx" && input.replace.source !== "native") {
+      if (poll && input.replace) {
+        const ids = input.events.flatMap(event => event.type === "order.upsert" ? [event.order.id] : []);
+        // The entire *returned window* succeeded, even when a cursor continues beyond it.
+        // Dropping membership says nothing about cancellation outside that window.
+        const removed = this.sql.exec(`DELETE FROM orders WHERE source='opensea' AND side=?
+          AND (poll_member=1 OR (poll_member IS NULL AND source_ts=0))
+          ${input.replace.collectionOnly ? "AND token_id IS NULL" : ""}
+          AND id NOT IN (SELECT value FROM json_each(?))`, input.replace.side, JSON.stringify(ids)).rowsWritten;
+        droppedFromWindow = input.replace.side === "ask" && removed > 0;
+        applied += removed;
+        this.setMeta("windowConfirmed:" + input.replace.side, String(bookTs));
+      } else if (input.replace && input.replace.source !== "nftx" && input.replace.source !== "native") {
         // Replace the scope atomically. Timestamp comparison cannot distinguish
         // two snapshots applied in the same millisecond.
         applied += this.sql.exec(
@@ -1134,11 +1233,22 @@ export class CollectionBook extends DurableObject<Env> {
           const exact = o.source === "native" && o.side === "bid" ? hubOfferAmounts(o.payload, price)
             : o.source === "native" ? hubListingAmounts(o.payload, price) : null;
           if (exact) ({ feeWei, takerWei } = exact);
-          this.sql.exec(
-            `INSERT OR REPLACE INTO orders
+          const payload = o.payload === undefined ? null : JSON.stringify(o.payload);
+          // A new offer read refreshes quoteAsOf and the 90-second deadline even at the same price.
+          // Leave the side and token indexes alone when the sortable terms are unchanged.
+          const renewed = poll && o.source === "opensea" && o.side === "bid" && o.tokenId === null &&
+            this.sql.exec(`UPDATE orders SET expires_at=?, source_ts=?, book_ts=?, payload=?
+              WHERE id=? AND source='opensea' AND side='bid' AND token_id IS NULL AND poll_member=1
+                AND (price_wei, fee_wei, taker_wei, currency, maker) IS (?, ?, ?, ?, ?)
+                AND (expires_at, payload) IS NOT (?, ?)`,
+              o.expiresAt, o.sourceTs, bookTs, payload, o.id, o.priceWei, feeWei.toString(), takerWei.toString(),
+              o.currency, o.maker, o.expiresAt, payload);
+          const result = renewed && renewed.rowsWritten ? renewed : this.sql.exec(
+            `INSERT ${poll ? "" : "OR REPLACE"} INTO orders
                (id, source, side, token_id, price_wei, fee_wei, taker_wei, taker_sort,
-                currency, maker, expires_at, source_ts, book_ts, payload)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                currency, maker, expires_at, source_ts, book_ts, payload${this.operatorBook ? ", poll_member" : ""})
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${this.operatorBook ? (poll ? ", 1" : ", 0") : ""})
+             ${poll ? POLL_UPDATE : ""}`,
             o.id,
             o.source,
             o.side,
@@ -1152,8 +1262,9 @@ export class CollectionBook extends DurableObject<Env> {
             o.expiresAt,
             o.sourceTs,
             bookTs,
-            o.payload === undefined ? null : JSON.stringify(o.payload),
+            payload,
           );
+          if (poll && !result.rowsWritten) { ignored.add(event); continue; }
           applied += 1;
           if (extra.fromListener || o.source !== "native") this.sample("source", bookTs - o.sourceTs);
           if (extra.fromListener) acceptedForLatency.push(event);
@@ -1189,11 +1300,12 @@ export class CollectionBook extends DurableObject<Env> {
       // sets the alarm last, and that can fail).
       if (this.seq() !== seq) seq = this.bumpSeq();
     }
-    this.broadcast({
+    if (!this.operatorBook || this.ctx.getWebSockets().length) this.broadcast({
       type: "delta",
       seq,
       bookTs,
       sentAt: input.sentAt,
+      ...(droppedFromWindow ? { listingWindowChanged: true } : {}),
       // A Hub order's signed payload stays in the Worker (public-events.ts). An event the book did not carry
       // out is not announced: a Hub upsert already held or gone (order admission), and any event the book
       // ignored above (an NFTX price, a removal of a Hub order, a write into either's ids).
@@ -1239,11 +1351,16 @@ export class CollectionBook extends DurableObject<Env> {
     }
   }
 
-  /**
-   * Whether the book's own loop is set to run again. False for a book never told what it is, and
-   * for one whose alarm the runtime gave up on after its retries. A cheap question to ask on a
-   * page view: unlike `configure`, it starts no work.
-   */
+  /** One short lease per collection, shared by visitors. Sockets also count as continuing interest. */
+  async watchMarket(config: SyncConfig, registryName: string): Promise<void> {
+    if (!this.operatorBook || !this.inMarket(config) || this.env.operatorMarket?.registryName !== registryName) return;
+    const now = Date.now();
+    const until = Number(this.meta("watchUntil") ?? 0);
+    if (until <= now + SYNC_EVERY_MS) this.setMeta("watchUntil", String(now + 2 * SYNC_EVERY_MS));
+    // A long retention alarm can already exist when a visitor wakes a dormant book.
+    if (until <= now || !(await this.loopAlive())) await this.startFirstSync(config, registryName);
+  }
+
   async loopAlive(): Promise<boolean> {
     return (await this.ctx.storage.getAlarm()) !== null;
   }
@@ -1254,7 +1371,7 @@ export class CollectionBook extends DurableObject<Env> {
     // The book still knows which collection it is, so its alarm can delete what it holds from OpenSea.
     const config = this.syncConfig();
     if (config) this.sql.exec("INSERT OR IGNORE INTO meta (k, v) VALUES ('ident', ?)", JSON.stringify({ chainId: config.chainId, collection: config.collection.toLowerCase() }));
-    this.sql.exec("DELETE FROM meta WHERE k IN ('sync', 'syncAt')");
+    this.sql.exec("DELETE FROM meta WHERE k IN ('sync', 'syncAt', 'watchUntil')");
   }
 
   /** Re-reads every source now, with the book's own settings and credentials. */
@@ -1315,7 +1432,9 @@ export class CollectionBook extends DurableObject<Env> {
     // OpenSea is read only for a slug OpenSea has said belongs to this contract (openSeaSlugConfirmed).
     // On an operator's site; Pando's own books read the slugs it chose, as before.
     const sources = this.env.operatorMarket && !(await this.openSeaSlugConfirmed(config)) ? { ...config, openseaSlug: null } : config;
-    const report = await this.absorb(config, await loadSources(this.env, sources, { slow }), true);
+    const epoch = this.openSeaMutation;
+    const loaded = await loadSources(this.env, sources, { slow });
+    const report = await this.absorb(config, loaded, true, this.operatorBook ? { openSeaEpoch: epoch } : {});
     if (this.env.operatorMarket && this.meta("firstMarketRead") === null) this.setMeta("firstMarketRead", "1");
     this.startPoolRefresh(config);
     this.afterMarketSync(report);
@@ -1710,6 +1829,18 @@ export class CollectionBook extends DurableObject<Env> {
    * trait and text. Pool estimates require a current chosen-NFT curve.
    */
   async items(filter: ItemFilter, options: { limit: number; offset: number; sort?: ItemSort }): Promise<BookItemList> {
+    if (!this.operatorBook || options.offset || options.limit > 100 || filter.q || filter.like) return this.readItems(filter, options);
+    const key = JSON.stringify([this.env.operatorMarket, filter, options]);
+    const revision = this.browseRevision();
+    const cached = this.listingViews.get(key);
+    if (cached?.revision === revision && cached.until > Date.now()) return cached.list;
+    const list = this.readItems(filter, options);
+    if (this.listingViews.size >= 16) this.listingViews.clear();
+    this.listingViews.set(key, { revision, list, until: Math.min(Date.now() + 30_000, list.validUntil ?? Infinity) });
+    return list;
+  }
+
+  private readItems(filter: ItemFilter, options: { limit: number; offset: number; sort?: ItemSort }): BookItemList {
     const nowSeconds = Math.floor(Date.now() / 1000);
     const traits = this.traitsByToken(nowSeconds);
     const listings = this.sql
@@ -2083,7 +2214,8 @@ export class CollectionBook extends DurableObject<Env> {
     const advanceSyncAt = options.advanceSyncAt ?? true;
     const offersOnly = options.offersOnly ?? false;
     const preserveOffersOnError = options.preserveOffersOnError ?? false;
-    let loaded = loadedSources;
+    const overtaken = () => options.openSeaEpoch !== undefined && options.openSeaEpoch !== this.openSeaMutation;
+    let loaded = overtaken() ? loadedSources.filter(source => !source.name.startsWith("opensea")) : loadedSources;
     if (registered && advanceSyncAt) this.setMeta("syncAt", String(Date.now()));
     const report: SyncReport = { seq: null, sources: {} };
     // NFTX sell estimates are pool reads: stored as inputs and written into the
@@ -2125,10 +2257,12 @@ export class CollectionBook extends DurableObject<Env> {
     if (loaded.some(source => source.gone)) {
       await this.purgeOpenSeaCollection("gone");
       await registryFor(this.env).clearOpenSea(collectionKey(config), "gone").catch(() => undefined);
+      if (this.operatorBook) loaded = loaded.filter(source => !source.name.startsWith("opensea"));
     } else if (loaded.some(source => source.name === "opensea" && source.events !== undefined)) {
       this.sql.exec("DELETE FROM meta WHERE k = 'openSeaGone'");
     }
     for (const source of loaded) {
+      if (overtaken() && source.name.startsWith("opensea")) continue;
       if (source.events === undefined) {
         report.sources[source.name] = { error: source.error ?? "failed" };
         if (source.name === "opensea") {
@@ -2341,10 +2475,13 @@ export class CollectionBook extends DurableObject<Env> {
     });
   }
 
-  /** When the first pool price shown from the stored quotes stops being valid (Unix ms). */
+  private nextOrderExpiry(): number | null {
+    return this.sql.exec<{ at: number | null }>("SELECT MIN(expires_at) * 1000 AS at FROM orders WHERE expires_at > ?", Math.floor(Date.now() / 1000)).one().at;
+  }
+
   private pricesValidUntil(): number | null {
     const until = this.browsingQuotes().map(quote => quote.validUntil).filter((at): at is number => at !== null);
-    return until.length ? Math.min(...until) : null;
+    return earliest(this.operatorBook ? this.nextOrderExpiry() : null, ...until);
   }
 
   private browsingQuotes(): PoolQuote[] {
@@ -2793,7 +2930,16 @@ export class CollectionBook extends DurableObject<Env> {
   /** The merged book, best prices first. */
   async depth(ident: BookIdent, limit: number = DEFAULT_DEPTH): Promise<Depth> {
     this.rememberIdent(ident);
-    return this.readDepth(Math.min(Math.max(1, Math.trunc(limit)), MAX_DEPTH));
+    limit = Math.min(Math.max(1, Math.trunc(limit)), MAX_DEPTH);
+    if (!this.operatorBook) return this.readDepth(limit);
+    const key = JSON.stringify([this.env.operatorMarket, limit]);
+    const revision = this.browseRevision();
+    const cached = this.depthViews.get(key);
+    if (cached?.revision === revision && cached.until > Date.now()) return cached.depth;
+    const depth = this.readDepth(limit);
+    if (this.depthViews.size >= 16) this.depthViews.clear();
+    this.depthViews.set(key, { revision, depth, until: Math.min(Date.now() + 30_000, depthUntil(depth) ?? Infinity, this.nextOrderExpiry() ?? Infinity) });
+    return depth;
   }
 
   /** The Hub's own live offers (signed here), best for the seller first, with their stored orders. */
@@ -3004,12 +3150,13 @@ export class CollectionBook extends DurableObject<Env> {
       await this.unconfigure();
       for (const socket of this.ctx.getWebSockets()) socket.close(1000, "Collection configuration changed");
       // A collection taken out of the settings keeps nothing from OpenSea past the retention period.
-      await this.retainOpenSea().catch((error) => console.error("OpenSea retention:", publicMessage(error)));
+      await this.tryRetention();
       await this.scheduleNext();
       return;
     }
     // Whatever else the alarm does, nothing from OpenSea outlives its retention (opensea-retention.ts).
-    await this.retainOpenSea().catch((error) => console.error("OpenSea retention:", publicMessage(error)));
+    await this.tryRetention();
+    let syncRetryAt: number | undefined;
     try {
       const nowSeconds = Math.floor(Date.now() / 1000);
       // Expiry of every representation (data, Hub order state, token sets) in one transaction.
@@ -3028,11 +3175,16 @@ export class CollectionBook extends DurableObject<Env> {
         if (config) await this.reportSummary(config);
       }
       const due = this.nextSyncAt();
-      if (due !== null && due <= Date.now()) await this.sync();
+      if (due !== null && due <= Date.now()) {
+        // A wrong-chain RPC fails before syncAt advances. Expiry and retention still have their own clocks.
+        if (this.operatorBook) syncRetryAt = Date.now() + 5 * 60_000;
+        await this.sync();
+        syncRetryAt = undefined;
+      }
     } catch (error) {
       console.error("book alarm:", error);
     } finally {
-      await this.scheduleNext();
+      await this.scheduleNext(syncRetryAt);
     }
   }
 
@@ -3222,7 +3374,7 @@ export class CollectionBook extends DurableObject<Env> {
     let withheld: string | undefined;
     const withheldText = () => withheld ??= JSON.stringify(this.withheldView(() => ({
       ...message,
-      ...(message.type === "delta" ? { events: publicEvents(message.events.filter(event => !openSeaEvent(event))) } : {}),
+      ...(message.type === "delta" ? { listingWindowChanged: undefined, events: publicEvents(message.events.filter(event => !openSeaEvent(event))) } : {}),
       ...("depth" in message && message.depth ? { depth: this.readDepth(DEFAULT_DEPTH) } : {}),
     })));
     for (const ws of this.ctx.getWebSockets()) {
@@ -3237,19 +3389,27 @@ export class CollectionBook extends DurableObject<Env> {
   }
 
   /** Sets the one alarm for whichever comes first: the next expiry or the next sync. */
-  protected async scheduleNext(): Promise<void> {
+  protected async scheduleNext(syncNotBefore = 0): Promise<void> {
+    const scheduled = this.operatorBook ? await this.ctx.storage.getAlarm() : null;
     const expiry = this.sql
       .exec<{ at: number | null }>("SELECT MIN(at) AS at FROM (SELECT MIN(expires_at) AS at FROM orders WHERE expires_at IS NOT NULL UNION ALL SELECT MIN(expires_at) FROM hub_order_state WHERE expires_at IS NOT NULL)")
       .one().at;
-    const times = [expiry === null ? null : expiry * 1000, this.nextSyncAt(), this.openSeaPurgeAt()].filter((t): t is number => t !== null);
-    if (times.length === 0) return;
+    const sync = this.nextSyncAt();
+    const times = [expiry === null ? null : expiry * 1000, sync === null ? null : Math.max(sync, syncNotBefore), this.openSeaPurgeAt()].filter((t): t is number => t !== null);
+    if (times.length === 0) {
+      if (scheduled !== null) await this.ctx.storage.deleteAlarm();
+      return;
+    }
     // Never sooner than a second from now, so a burst of expiries is one alarm.
-    await this.ctx.storage.setAlarm(Math.max(Math.min(...times), Date.now() + 1000));
+    const next = Math.max(Math.min(...times), Date.now() + 1000);
+    if (next !== scheduled) await this.ctx.storage.setAlarm(next);
   }
 
   /** When the next sync is due, or null for a book that is not configured to sync. */
   private nextSyncAt(): number | null {
     if (!this.meta("sync")) return null;
+    if (this.operatorBook && Number(this.meta("watchUntil") ?? 0) <= Date.now() &&
+      !this.ctx.getWebSockets().some(ws => !this.socketWithheld(this.ctx.getTags(ws)))) return null;
     return Number(this.meta("syncAt") ?? 0) + SYNC_EVERY_MS;
   }
 
@@ -3270,7 +3430,8 @@ export class CollectionBook extends DurableObject<Env> {
   }
 
   private setMeta(key: string, value: string): void {
-    this.sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", key, value);
+    if (this.operatorBook) this.sql.exec("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE v IS NOT excluded.v", key, value);
+    else this.sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", key, value);
   }
 
   private sample(kind: "source" | "listener", ms: number): void {

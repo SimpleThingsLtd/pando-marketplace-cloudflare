@@ -10,8 +10,10 @@ import {
   SETTINGS_NAME, writePlacement, type Measure, type MeasuredCandidate, type Placement, type SavedPlacement,
 } from "./placement.ts";
 import { deploymentFromRecord, settingsStorage } from "./settings-store.ts";
+import { sharedReads } from "./batch-reads.ts";
 
 type SettingsObject = NonNullable<ReturnType<typeof settingsStorage>>;
+const browseSettings = sharedReads<Awaited<ReturnType<SettingsObject["readDeployment"]>>>("validate");
 type Site = {
   site: SettingsObject | null;
   stored: StoredSettingsRecord | null;
@@ -21,12 +23,14 @@ type Site = {
 };
 
 /** R2 is the announcement that a site exists. Public requests only read an announced settings object. */
-export async function readSite(raw: OperatorBindings, fresh = false): Promise<Site> {
+export async function readSite(raw: OperatorBindings, fresh = false, browseContext?: ExecutionContext): Promise<Site> {
   const saved = await readPlacement(raw.MEDIA, fresh);
   const marker = saved ? null : await startupPlacement(raw.MEDIA);
   const name = saved?.placement.settings ?? marker?.name;
   const site = name ? settingsStorage(raw, name) : null;
-  const snapshot = await site?.readDeployment();
+  const snapshot = site && browseContext
+    ? await browseSettings.run(site.id.toString(), browseContext, () => site.readDeployment())
+    : await site?.readDeployment();
   return { site, stored: snapshot?.stored ?? null, placement: snapshot?.placement ?? saved?.placement ?? null, saved, legacy: marker?.legacy ?? false };
 }
 

@@ -14,7 +14,7 @@ import { nftxRoutesFor } from "./nftx-routes.js";
 import { openSeaComparisonsShown, operatorPage, ownVenueName } from "./site-voice.js";
 
 export { operatorPage, ownVenueName, setServerOperator } from "./site-voice.js";
-import { floorInventoryCount, inventoryStatus, inventoryValidUntil, nativeChecksCurrent, nativeReadState, openSeaInventoryCurrent, openSeaReadState, poolInventoryCurrent, poolReadState } from "./venue-pages.js";
+import { SELL_SOURCE_MAX_AGE_MS, floorInventoryCount, inventoryStatus, inventoryValidUntil, nativeChecksCurrent, nativeReadState, openSeaInventoryCurrent, openSeaReadState, poolInventoryCurrent, poolReadState } from "./venue-pages.js";
 
 const CRYPTOPUNKS_ADDRESS = "0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb";
 
@@ -141,7 +141,7 @@ export function depthNextExpiry(depth, nowMs = Date.now()) {
   return upcoming.length ? Math.min(...upcoming) : null;
 }
 
-export const SELL_SOURCE_MAX_AGE_MS = 90_000;
+export { SELL_SOURCE_MAX_AGE_MS };
 
 export function sellReadState(source, now = Date.now()) {
   if (!source || source.status === "pending") return "pending";

@@ -1,3 +1,4 @@
+import { SELL_SOURCE_MAX_AGE_MS } from "../public/venue-pages.js";
 import { boundedRequest } from "./bounded-request.ts";
 import { compromisedIn } from "@hub/shared";
 import { zValidator } from "@hono/zod-validator";
@@ -95,6 +96,7 @@ export function cacheFor(c: Context, seconds: number, staleSeconds = seconds * 6
  * With `untilMs` null (no expiring price in it) this is `cacheFor`.
  */
 export function cacheUntil(c: Context, seconds: number, untilMs: number | null, staleSeconds = seconds * 6): void {
+  c.env.browseDeadline?.(untilMs);
   if (untilMs === null) return cacheFor(c, seconds, staleSeconds);
   const budget = Math.floor((untilMs - Date.now()) / 1000);
   if (budget <= 0) {
@@ -113,11 +115,11 @@ export function earliest(...moments: (number | null | undefined)[]): number | nu
 }
 
 /** When the first expiring order in a depth stops being valid (Unix ms). */
-export function depthUntil(depth: Pick<import("@hub/shared").Depth, "asks" | "bids" | "best" | "openSeaListings" | "nativeOrderHealth"> | null | undefined): number | null {
+export function depthUntil(depth: Pick<import("@hub/shared").Depth, "asks" | "bids" | "best" | "openSeaListings" | "nativeOrderHealth"> & Partial<Pick<import("@hub/shared").Depth, "sellSources">> | null | undefined): number | null {
   if (!depth) return null;
   const native = depth.nativeOrderHealth;
   return earliest(native && (native.asks === "checked" || native.bids === "checked") ? native.validUntil : null,
-    depth.openSeaListings?.validUntil, ...[...depth.asks, ...depth.bids, depth.openSeaListings?.floor, depth.best.openSeaCollectionBid]
+    depth.openSeaListings?.validUntil, ...(depth.sellSources ?? []).filter(source => source.status === "ok").map(source => source.asOf + SELL_SOURCE_MAX_AGE_MS), ...[...depth.asks, ...depth.bids, depth.openSeaListings?.floor, depth.best.openSeaCollectionBid]
     .map((level) => (typeof level?.expiresAt === "number" ? level.expiresAt * 1000 : null)));
 }
 
@@ -133,7 +135,7 @@ export async function sameSecret(given: string, expected: string): Promise<boole
   return crypto.subtle.timingSafeEqual(a, b);
 }
 
-function requestId(): string {
+export function requestId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(9));
   return `req_${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 }

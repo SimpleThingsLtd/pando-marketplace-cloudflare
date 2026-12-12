@@ -1,5 +1,15 @@
 # Marketplace changelog
 
+## 0.1.5
+
+Cloudflare operators with Ethereum or Sepolia collections should upgrade, particularly if they enabled OpenSea or have quiet periods. Existing installations need to apply and deploy the update. No new secret, setting or manual migration is required. On first use, each existing book adds a column and indexes locally. Allow for one-time database work and check usage on large collections.
+
+- Setup can still read each selected collection once. After that, viewing a collection keeps its regular market checks running for up to two minutes. Further visits renew interest. An eligible open WebSocket also keeps the book active. Orders still expire and OpenSea data still needs cleanup while nobody is browsing.
+- Common anonymous listing and collection requests share responses. Changes to settings or the book invalidate the copy. Wallet actions and checkout keep their own checks. A slow shared render can return a 503 with a retry hint to waiting visitors.
+- A successful OpenSea refresh keeps unchanged listings in place. Renewing a collection offer updates its quote deadline without rebuilding unrelated indexes. Large picture cleanups use bounded batches and delay retries when storage fails.
+
+A busy tab or crawler can keep polling active. This release adds no dollar cap. Review [running costs and spending limits](https://github.com/SimpleThingsLtd/pando-marketplace-cloudflare/blob/v0.1.5/docs/marketplace-operator.md#running-costs) before enabling traffic. The fee wallet, signed orders and venue terms are unchanged.
+
 ## 0.1.4 — Security release
 
 This update is for Cloudflare operators running a marketplace on Ethereum, Sepolia or Ink. Your site receives the changes when you deploy the update.

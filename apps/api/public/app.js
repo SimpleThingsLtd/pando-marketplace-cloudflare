@@ -1724,7 +1724,7 @@ if ((page === "collection" || page === "catalogue") && boot?.depth) {
   };
   const draw = (depth, force = false, message = null, reconnectSnapshot = false) => {
     if (!force) {
-      const changed = marketListingsChanged(lastDepth, depth, message?.events, current.asks, reconnectSnapshot);
+      const changed = message?.listingWindowChanged || marketListingsChanged(lastDepth, depth, message?.events, current.asks, reconnectSnapshot);
       current = { ...depth, asks: current.asks };
       if (changed) {
         listingSeq = depth.seq;
